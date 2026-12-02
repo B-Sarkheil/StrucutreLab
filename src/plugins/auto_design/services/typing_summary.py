@@ -57,12 +57,12 @@ def sections_by_role(
 
 
 def weight_change_percent(weight: float, reference_weight: float) -> float | None:
-    """Weight reduction: (reference - weight) / reference * 100. None without a usable reference."""
+    """Weight change: (weight - reference) / reference * 100. None without a usable reference."""
 
     if not reference_weight:
         return None
 
-    return (reference_weight - weight) / reference_weight * 100.0
+    return (weight - reference_weight) / reference_weight * 100.0
 
 
 # Verdicts of `weight_change` (the UI maps them to colors).
@@ -74,7 +74,7 @@ SAME = "same"
 
 @dataclass(frozen=True)
 class WeightChange:
-    percent: float | None  # weight reduction against the base member, in percent
+    percent: float | None  # weight change against the base member, in percent
     verdict: str  # BETTER, WORSE, NEUTRAL or SAME
     note: str  # short explanation, "" when the plain percent says it all
 
@@ -90,7 +90,7 @@ def weight_change(
     the constraints into account: a heavier member that satisfies the
     constraints is not worse than a lighter one that violates them.
 
-    * both feasible        : the weight decides (more reduction = better),
+    * both feasible        : the weight decides (lower weight = better),
     * base infeasible, now feasible : a lighter result is BETTER; otherwise NEUTRAL,
     * both infeasible      : the CV decides (smaller = better),
     * base feasible, now infeasible : WORSE.
@@ -104,11 +104,11 @@ def weight_change(
         if percent is None or abs(percent) <= 1e-9:
             return WeightChange(percent, SAME, "")
 
-        return WeightChange(percent, BETTER if percent > 0 else WORSE, "")
+        return WeightChange(percent, BETTER if percent < 0 else WORSE, "")
 
     if feasible:
         # If the new member is both feasible and lighter, it is an outright improvement.
-        if percent is not None and percent > 1e-9:
+        if percent is not None and percent < -1e-9:
             return WeightChange(percent, BETTER, "")
         return WeightChange(percent, NEUTRAL, "feasible now, start was not")
 
