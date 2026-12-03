@@ -56,7 +56,7 @@ def read_section_properties(client: SapClient) -> dict[str, dict[str, float]]:
             except ValueError:
                 values[kind] = 0.0
                 logger.warning(
-                    "Section '%s': %s '%s' is not a number (counts as 0)", name, field_name, text
+                    "Mutation orders: section='%s', %s='%s' is not a number (counts as 0)", name, field_name, text
                 )
 
         result[name] = values

@@ -115,6 +115,10 @@ class AutoDesignWizard(QStackedWidget):
     def _show_sections(self, sap_path: str, first_generation_folder: str = "") -> None:
         self.sap_path = sap_path
         self.first_generation_folder = first_generation_folder
+        logger.info(
+            "Step 1 - Reference model: file=%s, first generation folder=%s",
+            sap_path, first_generation_folder or "(none)",
+        )
         page = self._sections_page
 
         # Going back and forth with the same file keeps the loaded model
@@ -175,8 +179,8 @@ class AutoDesignWizard(QStackedWidget):
         self.sap = self._sections_page.client if self._sections_page else None
 
         logger.info(
-            "Sections accepted: %d total, %d column, %d beam, "
-            "%d horizontal brace, %d vertical brace",
+            "Step 2 - Allowed sections: total=%d, column=%d, beam=%d, "
+            "horizontal brace=%d, vertical brace=%d",
             len(sections),
             sum(s.allowedForColumn for s in sections),
             sum(s.allowedForBeam for s in sections),
@@ -218,10 +222,10 @@ class AutoDesignWizard(QStackedWidget):
         self.frame_roles = dict(roles)
 
         logger.info(
-            "Frame types accepted: %d frames, %s",
+            "Step 3 - Frame types: frames=%d, %s",
             len(roles),
             ", ".join(
-                f"{sum(r == role for r in roles.values())} {ROLE_LABELS[role].lower()}"
+                f"{ROLE_LABELS[role].lower()}={sum(r == role for r in roles.values())}"
                 for role in ROLES
             ),
         )
@@ -267,7 +271,7 @@ class AutoDesignWizard(QStackedWidget):
         self.frame_links = [tuple(group) for group in links]
 
         logger.info(
-            "Linked frames accepted: %d groups, %d linked frames",
+            "Step 4.1 - Linked frames: groups=%d, linked frames=%d",
             len(self.frame_links),
             sum(len(group) for group in self.frame_links),
         )
@@ -306,7 +310,7 @@ class AutoDesignWizard(QStackedWidget):
         self.constraints = constraints
 
         logger.info(
-            "Constraint settings accepted: DCR goal=%.4g, deflection goal=L/%d, "
+            "Step 4.2 - Constraint settings: DCR goal=%.4g, deflection goal=L/%d, "
             "element coefficient=%.4g, general coefficient=%.4g, "
             "deflection combination=%s, update seismic loads=%s, "
             "column width rule=%s",
@@ -317,7 +321,7 @@ class AutoDesignWizard(QStackedWidget):
             constraints.deflectionCombo,
             constraints.updateSeismicLoads,
             constraints.columnWidthRule,
-)
+        )
 
         self._show_ga_settings()
 
@@ -367,7 +371,7 @@ class AutoDesignWizard(QStackedWidget):
         self.params = params
 
         logger.info(
-            "GA settings accepted: pop=%d, tournament=%d, generations=%d, "
+            "Step 4.3 - GA settings: population=%d, tournament=%d, generations=%d, "
             "random mutation=%.2f%%, directed mutation=%.2f%%, models folder=%s",
             params.popSize,
             params.tournamentSize,

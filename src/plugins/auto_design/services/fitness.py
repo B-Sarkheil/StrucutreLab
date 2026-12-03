@@ -172,10 +172,10 @@ def fitness_calculator(
     sap.run_analysis()  # raises SapError when it fails
 
     if not sap.run_steel_design():
-        logger.warning("Steel design returned an error code (%s)", sap_path)
+        logger.warning("Fitness: steel design returned an error code (file=%s)", sap_path)
 
     if not sap.run_concrete_design():
-        logger.warning("Concrete design returned an error code (%s)", sap_path)
+        logger.warning("Fitness: concrete design returned an error code (file=%s)", sap_path)
 
     weight = read_total_weight(sap)
 
@@ -222,7 +222,7 @@ def fitness_calculator(
     sap.save_model_as(sap_path)  # keep the analysis and design results in the file
 
     logger.info(
-        "Fitness %s: W=%.6g, CV=%.6g, max stress %.3f, max deflection %.3f",
+        "Fitness: file=%s, W=%.6g, CV=%.6g, max stress=%.3f, max deflection=%.3f",
         Path(sap_path).name, fitness.weight, fitness.cv, fitness.maxRatio, fitness.maxDeflection,
     )
 

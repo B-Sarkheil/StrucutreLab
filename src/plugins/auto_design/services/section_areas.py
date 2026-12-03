@@ -28,6 +28,6 @@ def read_section_areas(client: SapClient) -> dict[str, float]:
         try:
             result[name] = float(text)
         except ValueError:
-            logger.warning("Section '%s': area '%s' is not a number", name, text)
+            logger.warning("Section areas: section='%s', area='%s' is not a number", name, text)
 
     return result

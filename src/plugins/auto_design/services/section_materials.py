@@ -44,7 +44,7 @@ def read_material_types(client: SapClient, section_names: list[str]) -> dict[str
 
         if not result[name]:
             logger.warning(
-                "Section '%s': no Material Type found (material '%s')", name, material
+                "Step 5 - No Material Type: section='%s', material='%s'", name, material
             )
 
     return result

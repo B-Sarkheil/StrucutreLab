@@ -1,8 +1,9 @@
 cd "D:\Python Library\StructureLab"
+cd "D:\Behnam\StrucutreLab"
 
 
 git add .
-git commit -m "Correct the integral boundery condition of cantilever beams for deflection calculations"
+git commit -m "Add new role Cantilever, can be verified and edited by the user"
 git push origin main
 
 

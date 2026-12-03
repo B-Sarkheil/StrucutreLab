@@ -778,7 +778,7 @@ class FrameRolesPage(QWidget):
             self._announce_done()
 
         counts = ", ".join(
-            f"{sum(r == role for r in roles.values())} {ROLE_LABELS[role].lower()}"
+            f"{ROLE_LABELS[role].lower()}={sum(r == role for r in roles.values())}"
             for role in ROLES
         )
         # The result line has its own bright color; the two numbers are bold
@@ -789,7 +789,10 @@ class FrameRolesPage(QWidget):
             f"{number.format(AMBER, format(tolerance, 'g'))} cm.",
             result=True,
         )
-        logger.info("Frame types: %d frames, %s (tolerance %.3g cm)", len(roles), counts, tolerance)
+        logger.info(
+            "Step 3 - Frame types classified: frames=%d, %s, tolerance=%.3g cm",
+            len(roles), counts, tolerance,
+        )
 
         return True
 

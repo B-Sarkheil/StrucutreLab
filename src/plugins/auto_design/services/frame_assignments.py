@@ -25,7 +25,7 @@ def read_frame_sections(client: SapClient) -> dict[str, str]:
         section = pick_field(row, "AnalSect", ASSIGNMENT_TABLE)
 
         if not section:
-            logger.warning("Frame '%s' has no section in the table", frame)
+            logger.warning("Step 6 - Frame without section: frame='%s'", frame)
 
         result[frame] = section
 

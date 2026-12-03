@@ -122,6 +122,21 @@ def _count(units: int, percent: float) -> int:
     return min(units, int(units * percent / 100.0 + 0.5))
 
 
+def _unit_label(unit: Sequence[str]) -> str:
+    """Short name of a unit for the log: the first three frames, then the count of the rest."""
+
+    shown = ",".join(unit[:3])
+
+    return shown if len(unit) <= 3 else f"{shown},+{len(unit) - 3}"
+
+
+def _steps_text(steps: int) -> str:
+    if steps == 0:
+        return "no change"
+
+    return f"{abs(steps)} step(s) {'weaker' if steps > 0 else 'stronger'}"
+
+
 def mutate_child(
     genes: dict[str, str],
     units: Sequence[tuple[str, ...]],
@@ -132,6 +147,7 @@ def mutate_child(
     directedPercent: float,
     randomPercent: float,
     rng: random.Random,
+    label: str = "",
 ) -> dict[str, str]:
     """Genes of the child after the directed and the random mutation.
 
@@ -139,10 +155,16 @@ def mutate_child(
     orders  : kind -> for every unit its allowed sections, strong -> weak
               (needed only when directedPercent > 0)
     sources : for every unit the Fitness of the parent that gave it to the child
+    label   : text shown in the log lines, for example "g=2 m=3 child=1"
+
+    The log gets one summary line, then one line for every unit chosen for the
+    directed mutation (also the ones that stay unchanged, with the reason) and
+    one line with the units changed by the random mutation.
     """
 
     result = dict(genes)
     ids = list(range(len(units)))
+    tag = f" [{label}]" if label else ""
 
     directed = rng.sample(ids, _count(len(ids), directedPercent))
     taken = set(directed)
@@ -150,28 +172,43 @@ def mutate_child(
     randomly = rng.sample(free, min(len(free), _count(len(ids), randomPercent)))
 
     moved = 0
+    directed_lines: list[str] = []
 
     for i in directed:
-        found = unit_governing(units[i], sources[i], dcr_goal)
+        unit = units[i]
+        current = result[unit[0]]
+        found = unit_governing(unit, sources[i], dcr_goal)
+        info = ""
 
         if found is None:
-            continue
+            outcome = "unchanged (no ratio from the parent)"
+        else:
+            ratio, kind = found
+            steps = weaker_steps(ratio)
+            info = f", r_gov={ratio:.3f}, kind={kind}, move={_steps_text(steps)}"
 
-        ratio, kind = found
-        steps = weaker_steps(ratio)
+            if steps == 0:
+                outcome = "unchanged"
+            else:
+                new = step_section(orders[kind][i], current, steps)
 
-        if steps == 0:
-            continue
+                if new is None:
+                    outcome = "unchanged (section is not in the order list)"
+                elif new == current:
+                    outcome = "unchanged (end of the order list)"
+                else:
+                    for frame in unit:
+                        result[frame] = new
 
-        new = step_section(orders[kind][i], result[units[i][0]], steps)
+                    moved += 1
+                    outcome = new
 
-        if new is None or new == result[units[i][0]]:
-            continue
+        directed_lines.append(
+            f"Step 9.1.5 - Directed{tag}: unit={_unit_label(unit)} ({len(unit)} frames)"
+            f"{info}, section={current}, result={outcome}"
+        )
 
-        for frame in units[i]:
-            result[frame] = new
-
-        moved += 1
+    random_changes: list[str] = []
 
     for i in randomly:
         current = result[units[i][0]]
@@ -181,9 +218,17 @@ def mutate_child(
         for frame in units[i]:
             result[frame] = new
 
+        random_changes.append(f"{_unit_label(units[i])}: {current} -> {new}")
+
     logger.info(
-        "Mutation: %d directed units chosen (%d changed), %d random units",
-        len(directed), moved, len(randomly),
+        "Step 9.1.5 - Mutation%s: directed chosen=%d (changed=%d), random chosen=%d",
+        tag, len(directed), moved, len(randomly),
     )
+
+    for line in directed_lines:
+        logger.info(line)
+
+    if random_changes:
+        logger.info("Step 9.1.5 - Random%s: %s", tag, "; ".join(random_changes))
 
     return result

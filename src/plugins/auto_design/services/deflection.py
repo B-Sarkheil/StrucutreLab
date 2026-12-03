@@ -319,7 +319,7 @@ def read_deflection_ratios(client: SapClient, settings: DeflectionSettings) -> d
         )
 
     logger.info(
-        "Deflection: %d beams (%d cantilevers), worst ratio %.3f",
+        "Deflection: beams=%d, cantilevers=%d, worst ratio=%.3f",
         len(result), len(settings.cantilevers), max(result.values()),
     )
 

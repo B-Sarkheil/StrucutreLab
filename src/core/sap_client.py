@@ -115,10 +115,10 @@ class SapClient:
             major = int(float(result[2]))
         except Exception:
             # Could not read the version: do not block, but leave a trace.
-            logger.warning("Could not read the SAP2000 version", exc_info=True)
+            logger.warning("SAP2000: could not read the version", exc_info=True)
             return
 
-        logger.info("SAP2000 version: %s", version_text)
+        logger.info("SAP2000: version=%s", version_text)
 
         if major != SUPPORTED_VERSION:
             raise SapError(
@@ -159,7 +159,7 @@ class SapClient:
         """
 
         if reuse_open and self.is_model_open(sdb_path):
-            logger.info("SAP2000: the model is already open, not reopening: %s", sdb_path)
+            logger.info("SAP2000: model already open, not reopened: file=%s", sdb_path)
         else:
             ret = self.model.File.OpenFile(str(sdb_path))
 

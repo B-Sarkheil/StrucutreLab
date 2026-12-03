@@ -146,7 +146,7 @@ def step5_material_types(ctx: GAContext) -> None:
     ctx.sections = [replace(s, materialType=types[s.name]) for s in ctx.sections]
 
     counts = Counter(s.materialType or "(none)" for s in ctx.sections)
-    logger.info("Step 5 - Material Types: %s", dict(counts))
+    logger.info("Step 5 - Material types: %s", dict(counts))
 
 
 def step6_frame_sections(ctx: GAContext) -> None:
@@ -161,11 +161,11 @@ def step6_frame_sections(ctx: GAContext) -> None:
 
     if unknown:
         logger.warning(
-            "Step 6 - sections used by frames but not in the section list: %s", unknown
+            "Step 6 - Unknown sections (used by frames, not in the section list): %s", unknown
         )
 
     logger.info(
-        "Step 6 - %d frames, %d different sections",
+        "Step 6 - Frame sections: frames=%d, different sections=%d",
         len(ctx.frameSections),
         len(set(ctx.frameSections.values())),
     )
@@ -185,8 +185,8 @@ def step7_geometry(ctx: GAContext) -> None:
 
     if only_assigned or only_connected:
         logger.warning(
-            "Step 7 - frames with a section but no connectivity: %s; "
-            "frames with connectivity but no section: %s",
+            "Step 7 - Frame mismatch: with section but no connectivity=%s, "
+            "with connectivity but no section=%s",
             sorted(only_assigned),
             sorted(only_connected),
         )
@@ -201,10 +201,10 @@ def step7_geometry(ctx: GAContext) -> None:
     )
 
     if missing_joints:
-        logger.warning("Step 7 - joints used by frames without coordinates: %s", missing_joints)
+        logger.warning("Step 7 - Missing joints (used by frames, no coordinates): %s", missing_joints)
 
     logger.info(
-        "Step 7 - %d joints, %d frames",
+        "Step 7 - Geometry: joints=%d, frames=%d",
         len(ctx.jointCoordinates),
         len(ctx.frameConnectivity),
     )
@@ -228,7 +228,7 @@ def _deflection_settings(ctx: GAContext) -> DeflectionSettings | None:
     )
 
     if not beams:
-        logger.warning("Deflection constraint: the model has no frame of type Beam or Cantilever")
+        logger.warning("Step 8.0 - Deflection constraint: the model has no frame of type Beam, constraint is off")
         return None
 
     cantilever_frames = [f for f in beams if ctx.frameRoles.get(f) == CANTILEVER]
@@ -248,8 +248,7 @@ def _deflection_settings(ctx: GAContext) -> DeflectionSettings | None:
             )
 
     logger.info(
-        "Deflection constraint: combination '%s', L/%d, %d beams, "
-        "%d cantilever beams (limit doubled)",
+        "Step 8.0 - Deflection constraint: combination='%s', L/n=L/%d, beams=%d, cantilever beams=%d (limit doubled)",
         constraints.deflectionCombo, constraints.deflectionDivisor,
         len(beams), len(cantilevers),
     )
@@ -277,7 +276,7 @@ def _apply_constraint_settings(ctx: GAContext) -> None:
     )
 
     logger.info(
-        "Constraint settings used: DCR goal=%.4g, w_e=%.4g, w_d(drift)=%.4g",
+        "Step 8.0 - Constraint settings: DCR goal=%.4g, w_e=%.4g, w_d(drift)=%.4g",
         ctx.dcrGoal, ctx.cvWeights.element, constraints.generalCoefficient,
     )
 
@@ -334,13 +333,23 @@ def _make_member(
 
     return individual
 
+
 def _report_generation(ctx: GAContext, generation: int) -> None:
     """Send the numbers of the current population to the run page
-    (generation 1 = the initial population)."""
+    (generation 1 = the initial population) and write one summary line to the log."""
 
     best = min(ctx.population, key=selection_key)
 
-    mean_weight = sum(m.fitness.weight for m in ctx.population) / len(ctx.population)
+    weights = [m.fitness.weight for m in ctx.population]
+    mean_weight = sum(weights) / len(weights)
+    designs = len({tuple(sorted(m.genes.items())) for m in ctx.population})
+
+    logger.info(
+        "Generation %d - Summary: members=%d, different designs=%d, best=%s, "
+        "weight min=%.1f, mean=%.1f, max=%.1f",
+        generation, len(weights), designs, best.name,
+        min(weights), mean_weight, max(weights),
+    )
 
     ctx.monitor.generation(
         GenerationStats(
@@ -375,8 +384,8 @@ def _apply_column_rule(ctx: GAContext, options: dict[str, list[str]]) -> dict[st
     )
 
     logger.info(
-        "Step 8.0 - column width rule: %d columns with beams (%d beams linked), "
-        "%d beam option(s) removed",
+        "Step 8.0 - Column width rule: columns with beams=%d, linked beams=%d, "
+        "beam options removed=%d",
         len(links), sum(len(v) for v in links.values()), removed,
     )
 
@@ -442,7 +451,7 @@ def _prepare_dna(ctx: GAContext) -> int:
     linked_frames = sum(len(unit) for unit in ctx.units if len(unit) > 1)
 
     logger.info(
-        "Step 8 - DNA: %d frames in %d genes (%d groups of linked frames, %d linked frames)",
+        "Step 8 - DNA: frames=%d, genes=%d, linked groups=%d, linked frames=%d",
         len(ctx.frameSections),
         len(ctx.units),
         sum(len(unit) > 1 for unit in ctx.units),
@@ -489,7 +498,7 @@ def step8_initial_population(ctx: GAContext) -> None:
 
     if repaired:
         changed = sum(reference_genes[f] != ctx.frameSections[f] for f in reference_genes)
-        logger.info("Step 8 - the reference model was repaired: %d frames changed", changed)
+        logger.info("Step 8 - Reference model repaired: frames changed=%d", changed)
         ctx.monitor.status(f"Generation 1: building the repaired reference model (member 1 of {total})")
         reference = _make_member(ctx, 1, 1, total, reference_genes)
     else:
@@ -523,7 +532,7 @@ def step8_initial_population(ctx: GAContext) -> None:
         ctx.population.append(_make_member(ctx, 1, member, total, genes))
 
     logger.info(
-        "Step 8 - initial population: %d members in %s", len(ctx.population), generation_dir
+        "Step 8 - Initial population: members=%d, folder=%s", len(ctx.population), generation_dir
     )
 
     # best member of generation 1 by the GA ranking (same member the run page uses as its base)
@@ -594,7 +603,7 @@ def step8_resume_population(ctx: GAContext) -> None:
 
         if broken:
             logger.warning(
-                "Step 8 - %s: %d group(s) of linked frames do not have one section", name, broken
+                "Step 8 - Resume warning: member=%s, groups of linked frames without one section=%d", name, broken
             )
 
         individual = Individual(name, path, genes)
@@ -607,7 +616,7 @@ def step8_resume_population(ctx: GAContext) -> None:
     ctx.firstBestFitness = min(ctx.population, key=selection_key).fitness
 
     logger.info(
-        "Step 8 - resume: %d models of %s copied to %s (random initial population skipped)",
+        "Step 8 - Resume: models=%d, source=%s, folder=%s (random initial population skipped)",
         count, ctx.firstGenerationFolder, generation_dir,
     )
 
@@ -674,6 +683,11 @@ def step9_generations(ctx: GAContext) -> None:
             # 9.1.3  three different random cut points (1 .. number of genes = units)
             cuts = random_cut_points(len(units), ctx.rng)
 
+            logger.info(
+                "Step 9.1 - Parents and cuts: g=%d m=%d, parents=%s x %s, cuts=%s",
+                g, m, parent_a.name, parent_b.name, cuts,
+            )
+
             # 9.1.4  three-point crossover
             children = three_point_crossover(units, parent_a.genes, parent_b.genes, cuts)
             directed = ctx.params.directedMutationPercent
@@ -687,15 +701,13 @@ def step9_generations(ctx: GAContext) -> None:
                     [(parent_a if s else parent_b).fitness for s in swaps],
                 )
                 children = tuple(
-                    mutate_child(child, units, ctx.unitChoices, ctx.unitOrders, src,
-                                 ctx.dcrGoal, directed, randomly, ctx.rng)
-                    for child, src in zip(children, sources)
+                    mutate_child(
+                        child, units, ctx.unitChoices, ctx.unitOrders, src,
+                        ctx.dcrGoal, directed, randomly, ctx.rng,
+                        label=f"g={g} m={m} child={k}",
+                    )
+                    for k, (child, src) in enumerate(zip(children, sources), start=1)
                 )
-
-            logger.info(
-                "Step 9.1 - g=%d m=%d: parents %s x %s, cuts %s",
-                g, m, parent_a.name, parent_b.name, cuts,
-            )
 
             # 9.1.6  column width / height rule: repair the columns of both children
             if ctx.columnRule is not None:
@@ -705,7 +717,7 @@ def step9_generations(ctx: GAContext) -> None:
                 ]
                 children = tuple(genes for genes, _count in repaired)
                 logger.info(
-                    "Step 9.1.6 - g=%d m=%d: column repair changed %d and %d unit(s)",
+                    "Step 9.1.6 - Column repair: g=%d m=%d, units changed child1=%d, child2=%d",
                     g, m, repaired[0][1], repaired[1][1],
                 )
 
@@ -718,7 +730,7 @@ def step9_generations(ctx: GAContext) -> None:
                 ctx.offspring.append(_make_member(ctx, g, member, 2 * total, genes))
 
         logger.info(
-            "Step 9.1 - g=%d: %d children in Generation-%d", g, len(ctx.offspring), g
+            "Step 9.1 - Children: g=%d, count=%d, folder=Generation-%d", g, len(ctx.offspring), g
         )
 
         _step9_2_next_generation(ctx, g, total, selection_key)
@@ -763,8 +775,33 @@ def _step9_2_next_generation(ctx: GAContext, g: int, size: int, rank) -> None:
     ctx.generation = g + 1
 
     logger.info(
-        "Step 9.2 - g=%d: %d members copied to %s", g, len(next_population), generation_dir
+        "Step 9.2 - Survivors: g=%d, members=%d, folder=%s", g, len(next_population), generation_dir
     )
+
+
+RUN_BANNER_WIDTH = 78
+
+
+def _log_run_banner(ctx: GAContext) -> None:
+    """Make the start of a new run easy to find in the log (gap + framed block)."""
+
+    mode = (
+        f"resume from {ctx.firstGenerationFolder}"
+        if ctx.firstGenerationFolder
+        else "random initial population"
+    )
+
+    logger.info("")
+    logger.info("=" * RUN_BANNER_WIDTH)
+    logger.info("NEW RUN: Auto Design genetic algorithm")
+    logger.info("Mode=%s", mode)
+    logger.info("Reference=%s", ctx.sapPath)
+    logger.info(
+        "Population=%d, tournament=%d, generations=%d, models folder=%s",
+        ctx.params.popSize, ctx.params.tournamentSize, ctx.params.genSize,
+        ctx.params.modelsFolder,
+    )
+    logger.info("=" * RUN_BANNER_WIDTH)
 
 
 def run_ga(ctx: GAContext) -> None:
@@ -777,8 +814,19 @@ def run_ga(ctx: GAContext) -> None:
         step9_generations,
     )
 
+    _log_run_banner(ctx)
+
     ctx.monitor.progress(0.0)
     prepare_database_folder(ctx)
 
     for step in steps:
         step(ctx)
+
+    best = min(ctx.population, key=selection_key)
+    logger.info(
+        "Run - Finished: best member=%s, W=%.6g, CV=%.6g, file=%s",
+        best.name, best.fitness.weight, best.fitness.cv, best.path,
+    )
+    logger.info("=" * RUN_BANNER_WIDTH)
+
+

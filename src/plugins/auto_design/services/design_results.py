@@ -65,7 +65,7 @@ def _unpack(result: object, parts: int, call: str) -> tuple[int, list[list]] | N
     ret, count = result[0], int(result[1])
 
     if ret != 0:
-        logger.warning("%s returned the error code %s: nothing of this kind is used", call, ret)
+        logger.warning("Design: %s returned the error code %s, nothing of this kind is used", call, ret)
         return None
 
     return count, [list(array or [])[:count] for array in result[2:]]
@@ -134,7 +134,7 @@ def read_steel_ratios(client: SapClient) -> dict[str, float]:
         if ratio > worst[0]:
             worst = (ratio, str(frame), str(ratio_type), str(combo))
 
-    logger.info("Steel: %d frames, worst ratio %.3f (frame %s, %s, %s)", len(result), *worst)
+    logger.info("Design: steel frames=%d, worst ratio=%.3f (frame=%s, type=%s, combo=%s)", len(result), *worst)
 
     return result
 
@@ -164,7 +164,7 @@ def read_concrete_column_ratios(client: SapClient) -> dict[str, float]:
 
         _keep_max(result, str(frame), ratio)
 
-    logger.info("Concrete columns: %d frames, worst ratio %.3f", len(result), max(result.values(), default=0.0))
+    logger.info("Design: concrete columns=%d, worst ratio=%.3f", len(result), max(result.values(), default=0.0))
 
     return result
 
@@ -192,7 +192,7 @@ def read_concrete_beam_ratios(client: SapClient) -> dict[str, float]:
         _keep_max(result, str(frame), ERROR_RATIO if _has_message(error) else 0.0)
 
     logger.info(
-        "Concrete beams: %d frames, %d with an error message",
+        "Design: concrete beams=%d, with error message=%d",
         len(result),
         sum(r >= ERROR_RATIO for r in result.values()),
     )
@@ -321,13 +321,12 @@ def read_steel_flexure_ratios(
     except SapError as exc:
         if str(exc) not in _FLEXURE_WARNED:
             _FLEXURE_WARNED.add(str(exc))
-            logger.warning("Major/minor/axial ratios not available (Z33 is used): %s", exc)
+            logger.warning("Flexure ratios: not available, Z33 is used (%s)", exc)
 
         return {}, {}, {}
 
     logger.info(
-        "Flexure ratios: %d rows, %d frames in the detail table, %d frames of the steel "
-        "summary, %d with the governing combination",
+        "Flexure ratios: rows=%d, frames in the detail table=%d, frames of the steel summary=%d, with the governing combination=%d",
         rows, len(chosen), len(governing), len(same_combo_frames),
     )
 

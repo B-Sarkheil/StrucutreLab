@@ -1456,7 +1456,7 @@ class FrameLinksPage(QWidget):
         self.card.flash()
 
         logger.info(
-            "Linked frames: %d groups, %d linked frames",
+            "Step 4.1 - Linked frames edited: groups=%d, linked frames=%d",
             len(self._groups), len(self._group_of),
         )
 
@@ -1629,5 +1629,4 @@ class FrameLinksPage(QWidget):
             return
 
         links = self.links
-        logger.info("Linked frames accepted: %d groups, %d frames", len(links), sum(len(g) for g in links))
         self.next_requested.emit(links)
