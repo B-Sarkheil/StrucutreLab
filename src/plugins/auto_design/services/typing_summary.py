@@ -16,6 +16,7 @@ from collections.abc import Sequence
 from src.plugins.auto_design.services.fitness import CV_EPSILON, selection_key
 from src.plugins.auto_design.services.population import (
     BEAM,
+    CANTILEVER,
     COLUMN,
     HORIZONTAL_BRACE,
     VERTICAL_BRACE,
@@ -24,7 +25,7 @@ from src.plugins.auto_design.services.population import (
 from dataclasses import dataclass
 
 # Order of the groups on the typing page (agreed with the user).
-TYPING_ORDER = (COLUMN, BEAM, VERTICAL_BRACE, HORIZONTAL_BRACE)
+TYPING_ORDER = (COLUMN, BEAM, VERTICAL_BRACE, HORIZONTAL_BRACE, CANTILEVER)
 
 
 def best_individual(population: Sequence[Individual]) -> Individual:

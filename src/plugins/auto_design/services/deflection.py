@@ -19,6 +19,11 @@ usable result is found for any beam an error stops the run (otherwise a silent
 
 EI = E * I33 * (I33 modifier). Constant along the beam; shear deformation is
 ignored.
+
+Cantilever beams (role Cantilever, found in step 3): the deflection is
+measured from the fixed end (no chord removed, `cantilever_deflection`) and
+the limit is twice L / n (`CANTILEVER_LIMIT_FACTOR`). The free end of every
+cantilever is found in step 8.0 (`ga_run._deflection_settings`).
 """
 from __future__ import annotations
 
@@ -34,10 +39,7 @@ logger = logging.getLogger(__name__)
 
 STIFFNESS_TABLE = SECTION_TABLE  # field I33 (m^4 in kgf-m-C)
 E_TABLE = "Material Properties 02 - Basic Mechanical Properties"  # field E1
-RESTRAINT_TABLE = "Joint Restraint Assignments"  # fields Joint, U1, U2, U3, R1, R2, R3
 CANTILEVER_LIMIT_FACTOR = 2.0  # a cantilever beam is allowed twice the deflection of L / n
-
-_YES = {"yes", "true", "1"}
 
 
 @dataclass(frozen=True)
@@ -190,68 +192,6 @@ def expand_combination(
         raise SapError(f"The deflection combination '{name}' has nothing to evaluate.")
 
     return combos, cases
-
-
-# ---------------------------------------------------------------------
-# Cantilever beams
-# ---------------------------------------------------------------------
-
-
-def _restrained_joints(client: SapClient) -> set[str]:
-    """Joints with at least one translational restraint (U1, U2 or U3).
-    A problem with the table raises SapError on purpose: a wrong answer
-    here would silently double the limit of beams that are not cantilevers."""
-
-    result: set[str] = set()
-
-    for row in client.read_table(RESTRAINT_TABLE):
-        joint = pick_field(row, "Joint", RESTRAINT_TABLE)
-
-        if any(
-            pick_field(row, key, RESTRAINT_TABLE).lower() in _YES
-            for key in ("U1", "U2", "U3")
-        ):
-            result.add(joint)
-
-    return result
-
-
-def find_cantilever_beams(
-    client: SapClient,
-    beams: tuple[str, ...],
-    connectivity: dict[str, tuple[str, str]],
-) -> dict[str, str]:
-    """Beam -> free end ("I" or "J") for the beams with exactly one free
-    end. A joint is free when no other frame is connected to it and it has
-    no translational restraint. The reference model must be open."""
-
-    frames_at: dict[str, int] = {}
-
-    for pair in connectivity.values():
-        for joint in set(pair):
-            frames_at[joint] = frames_at.get(joint, 0) + 1
-
-    restrained = _restrained_joints(client)
-
-    def is_free(joint: str) -> bool:
-        return frames_at.get(joint, 0) <= 1 and joint not in restrained
-
-    result: dict[str, str] = {}
-
-    for beam in beams:
-        pair = connectivity.get(beam)
-
-        if pair is None:
-            continue
-
-        free_i, free_j = is_free(pair[0]), is_free(pair[1])
-
-        if free_i and not free_j:
-            result[beam] = "I"
-        elif free_j and not free_i:
-            result[beam] = "J"
-
-    return result
 
 
 # ---------------------------------------------------------------------

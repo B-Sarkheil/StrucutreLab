@@ -16,10 +16,12 @@ from src.plugins.auto_design.params import SectionPermission
 HEADERS = (
     "Section",
     "Is Allowed for Column",
-    "Is Allowed for Beam",
+    "Is Allowed for Beam/Cantilever",
     "Is Allowed for Horizontal Brace",
     "Is Allowed for Vertical Brace",
 )
+# Header names written by older versions: still accepted on import.
+LEGACY_HEADERS = {"Is Allowed for Beam/Cantilever": "Is Allowed for Beam"}
 
 _YES = {"yes", "y", "true", "1", "x"}
 _NO = {"no", "n", "false", "0", ""}
@@ -146,14 +148,26 @@ def _find_columns(header) -> list[int]:
         for index, value in enumerate(header)
         if value is not None
     }
-    missing = [title for title in HEADERS if title.lower() not in names]
+    columns: list[int] = []
+    missing: list[str] = []
+
+    for title in HEADERS:
+        key = title.lower()
+
+        if key not in names:
+            key = LEGACY_HEADERS.get(title, "").lower()
+
+        if key in names:
+            columns.append(names[key])
+        else:
+            missing.append(title)
 
     if missing:
         raise SectionsExcelError(
             "Missing column(s) in the first row: " + ", ".join(missing) + "."
         )
 
-    return [names[title.lower()] for title in HEADERS]
+    return columns
 
 
 def _section_name(value) -> str:

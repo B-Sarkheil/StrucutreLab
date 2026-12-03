@@ -21,15 +21,17 @@ COLUMN = "column"
 BEAM = "beam"
 HORIZONTAL_BRACE = "horizontalBrace"
 VERTICAL_BRACE = "verticalBrace"
+CANTILEVER = "cantilever"
 
-# display order of the roles (page combo box, counters)
-ROLES = (COLUMN, BEAM, HORIZONTAL_BRACE, VERTICAL_BRACE)
+# display order of the roles (page combo box, counters); Cantilever is last
+ROLES = (COLUMN, BEAM, HORIZONTAL_BRACE, VERTICAL_BRACE, CANTILEVER)
 
 ROLE_LABELS = {
     COLUMN: "Column",
     BEAM: "Beam",
     HORIZONTAL_BRACE: "Horizontal Brace",
     VERTICAL_BRACE: "Vertical Brace",
+    CANTILEVER: "Cantilever",
 }
 
 _FLOAT_SLACK = 1e-9  # meters; see classify_frame
@@ -40,8 +42,8 @@ ROLE_FIELDS = {
     BEAM: "allowedForBeam",
     HORIZONTAL_BRACE: "allowedForHorizontalBrace",
     VERTICAL_BRACE: "allowedForVerticalBrace",
+    CANTILEVER: "allowedForBeam",  # a cantilever uses the Beam / Cantilever column
 }
-
 
 @dataclass
 class Individual:
@@ -115,15 +117,62 @@ def classify_frame(
 
     return VERTICAL_BRACE
 
+def free_ends(
+    frames: Iterable[str],
+    frameConnectivity: dict[str, tuple[str, str]],
+    restrainedJoints: Iterable[str],
+) -> dict[str, str]:
+    """Frame -> its free end ("I" or "J") for the frames that have EXACTLY
+    ONE free end (cantilever rule; used by step 3 to find the cantilever
+    beams and by step 8.0 to find the free end of a cantilever).
+
+    A joint is free when no other frame is connected to it and it has no
+    translational restraint. A frame with two free ends, or with none,
+    is not in the result."""
+
+    frames_at: dict[str, int] = {}
+
+    for pair in frameConnectivity.values():
+        for joint in set(pair):
+            frames_at[joint] = frames_at.get(joint, 0) + 1
+
+    restrained = set(restrainedJoints)
+
+    def is_free(joint: str) -> bool:
+        return frames_at.get(joint, 0) <= 1 and joint not in restrained
+
+    result: dict[str, str] = {}
+
+    for frame in frames:
+        pair = frameConnectivity.get(frame)
+
+        if pair is None:
+            continue
+
+        free_i, free_j = is_free(pair[0]), is_free(pair[1])
+
+        if free_i and not free_j:
+            result[frame] = "I"
+        elif free_j and not free_i:
+            result[frame] = "J"
+
+    return result
 
 def classify_frames(
     frames: Iterable[str],
     frameConnectivity: dict[str, tuple[str, str]],
     jointCoordinates: dict[str, tuple[float, float, float]],
     tolerance: float,
+    restrainedJoints: Iterable[str] | None = None,
 ) -> dict[str, str]:
     """Role of every frame in `frames` (same order). All problems are
-    collected and raised together in one ValueError."""
+    collected and raised together in one ValueError.
+
+    Cantilevers (step 3): the frames are first classified by the rule of
+    `classify_frame`; then, only among the frames that came out as BEAM,
+    those with exactly one free end (`free_ends`) become CANTILEVER.
+    `restrainedJoints` = joints with a translational restraint; None = the
+    restraints are not known and no cantilever is looked for."""
 
     roles: dict[str, str] = {}
     problems: list[str] = []
@@ -141,8 +190,13 @@ def classify_frames(
         more = f"\n... and {len(problems) - 10} more." if len(problems) > 10 else ""
         raise ValueError(f"{len(problems)} frame(s) could not be classified:\n{shown}{more}")
 
-    return roles
+    if restrainedJoints is not None:
+        beams = [frame for frame, role in roles.items() if role == BEAM]
 
+        for frame in free_ends(beams, frameConnectivity, restrainedJoints):
+            roles[frame] = CANTILEVER
+
+    return roles
 
 def build_gene_options(
     frameSections: dict[str, str],

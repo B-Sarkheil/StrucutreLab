@@ -8,6 +8,9 @@ run uses them (the GA never classifies again). The page:
   every frame, the frame connectivity and the joint coordinates,
 * classifies every frame with `classify_frames` (rule in
   `services/population.py`) using the tolerance typed on this page (cm),
+* Among the frames that come out as Beam, the ones with exactly one free end
+  (no other frame and no translational restraint at that joint) are
+  classified as Cantilever.
 * shows the result in a table: Frame, the coordinate differences between
   its two joints (to check the result by eye) and the Type. The Type is
   a combo box: click it to change the type of that frame. Changed
@@ -62,6 +65,7 @@ from src.plugins.auto_design.services.frame_assignments import read_frame_sectio
 from src.plugins.auto_design.services.model_geometry import (
     read_frame_connectivity,
     read_joint_coordinates,
+    read_restrained_joints,
 )
 from src.plugins.auto_design.services.population import (
     ROLE_LABELS,
@@ -100,6 +104,7 @@ ROLE_COLORS = {
     "beam": "#3DDC97",
     "horizontalBrace": "#B48CFF",
     "verticalBrace": "#FF8F6B",
+    "cantilever": "#FF4FB8",
 }
 
 DONE_COLOR = "#3DDC97"  # green: the blink and the "Done" button after Classify
@@ -251,12 +256,14 @@ class _Table(QTableWidget):
 # Worker
 # ---------------------------------------------------------------------
 
-
 class _GeometryLoader(QThread):
     """Opens the reference model and reads what the classification needs
-    (off the UI thread)."""
+    (off the UI thread). A problem with the restraint table does NOT stop
+    the page: the cantilevers are then not looked for and the reason is
+    reported (`restraint_error`)."""
 
-    loaded = Signal(object, object, object)  # frameSections, connectivity, coordinates
+    # frameSections, connectivity, coordinates, restrained joints (None = unknown), error text
+    loaded = Signal(object, object, object, object, str)
     failed = Signal(str)
 
     def __init__(self, client: SapClient, sap_path: str, parent: QWidget | None = None):
@@ -275,7 +282,16 @@ class _GeometryLoader(QThread):
             self.failed.emit(str(exc) or exc.__class__.__name__)
             return
 
-        self.loaded.emit(frame_sections, connectivity, coordinates)
+        restrained = None
+        restraint_error = ""
+
+        try:
+            restrained = read_restrained_joints(self._client)
+        except Exception as exc:
+            logger.exception("Could not read the joint restraints from SAP2000")
+            restraint_error = str(exc) or exc.__class__.__name__
+
+        self.loaded.emit(frame_sections, connectivity, coordinates, restrained, restraint_error)
 
 
 # ---------------------------------------------------------------------
@@ -422,6 +438,9 @@ class FrameRolesPage(QWidget):
         self._frame_sections: dict[str, str] = {}
         self._connectivity: dict[str, tuple[str, str]] = {}
         self._coordinates: dict[str, tuple[float, float, float]] = {}
+
+        self._restrained: set[str] | None = None  # joints with a translational restraint
+        self._restraint_error = ""
 
         self.setObjectName("page")
         self.setStyleSheet(FORM_STYLE + PAGE_STYLE)
@@ -695,10 +714,14 @@ class FrameRolesPage(QWidget):
 
         self._sync_controls()
 
-    def _on_loaded(self, frame_sections, connectivity, coordinates) -> None:
+    def _on_loaded(
+        self, frame_sections, connectivity, coordinates, restrained, restraint_error
+    ) -> None:
         self._frame_sections = dict(frame_sections)
         self._connectivity = dict(connectivity)
         self._coordinates = dict(coordinates)
+        self._restrained = set(restrained) if restrained is not None else None
+        self._restraint_error = restraint_error
         self._set_loading(False)
 
         self._classify_and_fill()
@@ -727,7 +750,11 @@ class FrameRolesPage(QWidget):
 
         try:
             roles = classify_frames(
-                self._frame_sections, self._connectivity, self._coordinates, tolerance
+                self._frame_sections,
+                self._connectivity,
+                self._coordinates,
+                tolerance,
+                self._restrained,
             )
         except ValueError as exc:
             self._fill_table({})
@@ -737,12 +764,15 @@ class FrameRolesPage(QWidget):
             return False
 
         self._tolerance_dirty = False
-        self._tolerance_dirty = False
         self._applied_tolerance = tolerance
         self.message.setVisible(False)
         self._fill_table(roles)
-        self.message.setVisible(False)
-        self._fill_table(roles)
+
+        if self._restraint_error:
+            self._show_error(
+                "Cantilever beams were not looked for (the joint restraints could not be "
+                f"read): {self._restraint_error}"
+            )
 
         if announce:
             self._announce_done()

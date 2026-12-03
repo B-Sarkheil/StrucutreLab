@@ -51,3 +51,24 @@ def read_frame_connectivity(client: SapClient) -> dict[str, tuple[str, str]]:
         )
 
     return result
+
+RESTRAINT_TABLE = "Joint Restraint Assignments"  # fields Joint, U1, U2, U3, R1, R2, R3
+
+_YES = {"yes", "true", "1"}
+
+def read_restrained_joints(client: SapClient) -> set[str]:
+    """Joints with at least one translational restraint (U1, U2 or U3 = Yes).
+    Used to find the free end of a cantilever (step 3 and step 8.0)."""
+
+    result: set[str] = set()
+
+    for row in client.read_table(RESTRAINT_TABLE):
+        joint = pick_field(row, "Joint", RESTRAINT_TABLE)
+
+        if any(
+            pick_field(row, key, RESTRAINT_TABLE).lower() in _YES
+            for key in ("U1", "U2", "U3")
+        ):
+            result.add(joint)
+
+    return result

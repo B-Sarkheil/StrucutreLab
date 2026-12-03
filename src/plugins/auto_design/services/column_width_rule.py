@@ -38,9 +38,10 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from src.core.sap_client import SapClient
-from src.plugins.auto_design.services.population import BEAM, COLUMN
+from src.plugins.auto_design.services.population import BEAM, CANTILEVER, COLUMN
 from src.plugins.auto_design.services.sap_tables import pick_field
 from src.plugins.auto_design.services.section_materials import SECTION_TABLE
+from src.plugins.auto_design.services.population import BEAM, CANTILEVER, COLUMN
 
 logger = logging.getLogger(__name__)
 
@@ -176,7 +177,7 @@ def build_column_links(
     beams_at: dict[str, list[str]] = {}
 
     for frame, role in roles.items():
-        if role == BEAM and frame in connectivity:
+        if role in (BEAM, CANTILEVER) and frame in connectivity:
             for joint in connectivity[frame]:
                 beams_at.setdefault(joint, []).append(frame)
 
@@ -258,7 +259,7 @@ def prune_beam_options(
     empty: list[str] = []
 
     for frame, choices in options.items():
-        if roles.get(frame) != BEAM:
+        if roles.get(frame) not in (BEAM, CANTILEVER):
             result[frame] = choices
             continue
 

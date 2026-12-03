@@ -9,8 +9,8 @@ File layout: one sheet, one row per frame of the model.
 
 On import only the columns `Frame` and `Type` are read (the Delta columns
 are for the user's information). The Type is one of the labels of the page
-(Column, Beam, Horizontal Brace, Vertical Brace); case, spaces, "_" and "-"
-are ignored, and the internal names (horizontalBrace) are accepted too.
+(Column, Beam, Horizontal Brace, Vertical Brace, Cantilever); case, spaces,
+"_" and "-" are ignored, and the internal names (horizontalBrace) are accepted too.
 An empty Type cell leaves the frame unchanged. Nothing is returned when any
 Type cell is unrecognised, so a typo never half-applies.
 """

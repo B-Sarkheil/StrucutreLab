@@ -89,7 +89,7 @@ logger = logging.getLogger(__name__)
 # table columns / Excel columns follow this order (see HEADERS).
 ROLES = (
     ("Column", 1, "allowedForColumn"),
-    ("Beam", 2, "allowedForBeam"),
+    ("Beam/Cantilever", 2, "allowedForBeam"),
     ("Horizontal Brace", 3, "allowedForHorizontalBrace"),
     ("Vertical Brace", 4, "allowedForVerticalBrace"),
 )

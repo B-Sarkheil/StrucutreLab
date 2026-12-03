@@ -36,6 +36,7 @@ from src.plugins.auto_design.services.frame_assignments import read_frame_sectio
 from src.plugins.auto_design.services.model_geometry import (
     read_frame_connectivity,
     read_joint_coordinates,
+    read_restrained_joints,
 )
 from src.plugins.auto_design.services.fitness import CvWeights, fitness_calculator, ranking_key, selection_key
 
@@ -56,15 +57,14 @@ from src.plugins.auto_design.services.database_folder import (
     clear_folder,
     copy_member_model,
 )
-from src.plugins.auto_design.services.deflection import (
-    DeflectionSettings,
-    find_cantilever_beams,
-)
+from src.plugins.auto_design.services.deflection import DeflectionSettings
 from src.plugins.auto_design.services.population import (
     BEAM,
+    CANTILEVER,
     COLUMN,
     Individual,
     build_gene_options,
+    free_ends,
     member_name,
 )
 from src.plugins.auto_design.services.genetic_operators import crossover_swaps
@@ -211,20 +211,41 @@ def step7_geometry(ctx: GAContext) -> None:
 
 
 def _deflection_settings(ctx: GAContext) -> DeflectionSettings | None:
-    """Beam deflection constraint from the constraint settings (None = off)."""
+    """Beam deflection constraint from the constraint settings (None = off).
+
+    The frames checked are the ones of role Beam and Cantilever (decided in
+    step 3). For every Cantilever the free end is found here (the reference
+    model is open); a frame that the user made a Cantilever but that does not
+    have exactly one free end stops the run with a clear message."""
 
     constraints = ctx.constraints
 
     if constraints is None or not constraints.deflectionCombo:
         return None
 
-    beams = tuple(f for f in ctx.frameSections if ctx.frameRoles.get(f) == BEAM)
+    beams = tuple(
+        f for f in ctx.frameSections if ctx.frameRoles.get(f) in (BEAM, CANTILEVER)
+    )
 
     if not beams:
-        logger.warning("Deflection constraint: the model has no frame of type Beam")
+        logger.warning("Deflection constraint: the model has no frame of type Beam or Cantilever")
         return None
 
-    cantilevers = find_cantilever_beams(ctx.sap, beams, ctx.frameConnectivity)
+    cantilever_frames = [f for f in beams if ctx.frameRoles.get(f) == CANTILEVER]
+    cantilevers: dict[str, str] = {}
+
+    if cantilever_frames:
+        cantilevers = free_ends(
+            cantilever_frames, ctx.frameConnectivity, read_restrained_joints(ctx.sap)
+        )
+        bad = [f for f in cantilever_frames if f not in cantilevers]
+
+        if bad:
+            shown = ", ".join(bad[:10]) + (" ..." if len(bad) > 10 else "")
+            raise ValueError(
+                f"{len(bad)} frame(s) of type Cantilever do not have exactly one free end: "
+                f"{shown}. Change their type on the Frame types page."
+            )
 
     logger.info(
         "Deflection constraint: combination '%s', L/%d, %d beams, "
@@ -239,7 +260,6 @@ def _deflection_settings(ctx: GAContext) -> DeflectionSettings | None:
         beams=beams,
         cantilevers=cantilevers,
     )
-
 
 def _apply_constraint_settings(ctx: GAContext) -> None:
     """DCR goal and the CV weights from the constraint settings (step 4.2):
