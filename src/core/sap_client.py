@@ -127,6 +127,43 @@ class SapClient:
             )
 
 
+    def is_alive(self) -> bool:
+        """True when SAP2000 still answers (False when it was closed)."""
+
+        try:
+            self.model.GetVersion("", 0.0)
+            return True
+        except Exception:
+            logger.warning("SAP2000: the connection does not answer", exc_info=True)
+            return False
+
+    def reconnect(self) -> None:
+        """Attach again to the running SAP2000, or start a new one, and replace
+        the connection of THIS object (the other holders of it see the new one)."""
+
+        helper = self.api.cHelper(self.api.Helper())
+
+        try:
+            sap_object = helper.GetObject(_PROG_ID)
+        except Exception:  # no running instance
+            sap_object = None
+
+        if sap_object is None:
+            sap_object = helper.CreateObjectProgID(_PROG_ID)
+            sap_object.ApplicationStart()
+            started_new = True
+        else:
+            started_new = False
+
+        self.sap_object = sap_object
+        self.model = sap_object.SapModel
+        self.started_new = started_new
+
+        logger.info("SAP2000: reconnected, started new instance=%s", started_new)
+
+        self._check_version()
+
+
     def current_model_path(self) -> str:
         """Full path of the model open in SAP2000 right now ("" when none
         is open or the model has never been saved)."""

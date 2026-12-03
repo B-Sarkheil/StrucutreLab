@@ -76,7 +76,7 @@ from src.plugins.auto_design.services.typing_summary import (
     WORSE,
     weight_change,
 )
-from src.plugins.auto_design.ui.icons import cancel_icon
+from src.plugins.auto_design.ui.icons import cancel_icon, pause_icon, resume_icon
 from src.ui.theme import (
     AMBER,
     BLUE,
@@ -100,9 +100,14 @@ CANCELLING = "cancelling"
 CANCELLED = "cancelled"
 FINISHED = "finished"
 FAILED = "failed"
+PAUSING = "pausing"
+PAUSED = "paused"
 
 GREEN = "#3DDC97"
 VIOLET = "#B48CFF"
+PAUSE_COLOR = "#7D8BFF"
+PAUSE_DARK = "#3B4590"
+RESUME_DARK = "#1E9E6A"
 # verdict of `weight_change` -> color of the value (None = default color)
 CHANGE_COLORS = {BETTER: GREEN, WORSE: DANGER, NEUTRAL: AMBER, SAME: None}
 
@@ -135,6 +140,20 @@ STATE_INFO = {
         DANGER,
         "The run stopped because of an error (see the status list below).",
     ),
+    PAUSING: (
+        "Pausing…",
+        PAUSE_COLOR,
+        PAUSE_COLOR,
+        "Pausing: the operation in progress finishes first, then the run stops "
+        "at a safe point with all its data kept.",
+    ),
+    PAUSED: (
+        "Paused",
+        PAUSE_COLOR,
+        PAUSE_COLOR,
+        "The run is paused and all its data is kept. Press Resume to continue, "
+        "or Cancel to stop it.",
+    ),
 }
 
 # state -> (bar start color, bar end color, animated stripes)
@@ -144,7 +163,12 @@ BAR_COLORS = {
     CANCELLED: (RULE_HI, STEEL_DIM, False),
     FINISHED: ("#1E9E6A", GREEN, False),
     FAILED: ("#8E2B30", DANGER, False),
+    PAUSING: (PAUSE_DARK, PAUSE_COLOR, True),
+    PAUSED: (PAUSE_DARK, PAUSE_COLOR, False),
 }
+
+# color of the glowing head of the bar while it is animated (default: amber)
+HEAD_COLORS = {PAUSING: PAUSE_COLOR}
 
 PAGE_STYLE = f"""
     QFrame#runCard {{
@@ -233,6 +257,38 @@ PAGE_STYLE = f"""
         color: #FFFFFF;
     }}
     QPushButton#cancelButton:disabled {{
+        background: transparent;
+        color: {STEEL_DIM};
+        border-color: {RULE};
+    }}
+        QPushButton#pauseButton {{
+        background: transparent;
+        color: {PAUSE_COLOR};
+        border: 1px solid {PAUSE_COLOR};
+        border-radius: 8px;
+        font-weight: 600;
+    }}
+    QPushButton#pauseButton:hover {{
+        background: {PAUSE_COLOR};
+        color: #FFFFFF;
+    }}
+    QPushButton#pauseButton:pressed {{
+        background: {PAUSE_DARK};
+        color: #FFFFFF;
+    }}
+    QPushButton#pauseButton[mode="resume"] {{
+        color: {GREEN};
+        border: 1px solid {GREEN};
+    }}
+    QPushButton#pauseButton[mode="resume"]:hover {{
+        background: {RESUME_DARK};
+        color: #FFFFFF;
+    }}
+    QPushButton#pauseButton[mode="resume"]:pressed {{
+        background: #17805A;
+        color: #FFFFFF;
+    }}
+    QPushButton#pauseButton:disabled {{
         background: transparent;
         color: {STEEL_DIM};
         border-color: {RULE};
@@ -452,7 +508,7 @@ class EvolutionProgressBar(QWidget):
             painter.restore()
 
             # glowing head
-            head_color = QColor(AMBER) if animated else QColor(end)
+            head_color = QColor(HEAD_COLORS.get(self._state, AMBER)) if animated else QColor(end)
             cy = rect.center().y()
             glow = QRadialGradient(QPointF(fill_rect.right(), cy), 26)
             glow.setColorAt(0.0, with_alpha(head_color, 120))
@@ -1061,8 +1117,10 @@ class StatTile(QFrame):
 ROLE_STATE = Qt.ItemDataRole.UserRole
 ROLE_TIME = Qt.ItemDataRole.UserRole + 1
 
-# state of a line: "active" (in progress), "done", "stopped" (cancelled), "error"
-TEXT_COLORS = {"active": PAPER, "done": STEEL, "stopped": STEEL_DIM, "error": DANGER}
+# state of a line: "active" (in progress), "done", "stopped" (cancelled), "paused", "error"
+TEXT_COLORS = {
+    "active": PAPER, "done": STEEL, "stopped": STEEL_DIM, "error": DANGER, "paused": PAUSE_COLOR,
+}
 
 
 class _StatusDelegate(QStyledItemDelegate):
@@ -1071,6 +1129,7 @@ class _StatusDelegate(QStyledItemDelegate):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.phase = 0.0  # 0..1, pulse of the active line
+        self.accent = AMBER  # color of the pulse of the active line
 
     def sizeHint(self, option, index):
         return QSize(0, self.ROW)
@@ -1103,7 +1162,7 @@ class _StatusDelegate(QStyledItemDelegate):
         )
 
         font = QFont(option.font)
-        font.setBold(state in ("active", "error"))
+        font.setBold(state in ("active", "error", "paused"))
         painter.setFont(font)
         painter.setPen(QColor(TEXT_COLORS.get(state, STEEL)))
 
@@ -1122,11 +1181,18 @@ class _StatusDelegate(QStyledItemDelegate):
 
         if state == "active":
             ring = 4.0 + 5.0 * self.phase
-            painter.setPen(QPen(with_alpha(AMBER, int(170 * (1.0 - self.phase))), 1.6))
+            painter.setPen(QPen(with_alpha(self.accent, int(170 * (1.0 - self.phase))), 1.6))
             painter.drawEllipse(c, ring, ring)
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(AMBER))
+            painter.setBrush(QColor(self.accent))
             painter.drawEllipse(c, 3.6, 3.6)
+            return
+
+        if state == "paused":
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(self.accent))
+            painter.drawRoundedRect(QRectF(c.x() - 4.0, c.y() - 4.0, 3.0, 8.0), 1.0, 1.0)
+            painter.drawRoundedRect(QRectF(c.x() + 1.0, c.y() - 4.0, 3.0, 8.0), 1.0, 1.0)
             return
 
         if state == "done":
@@ -1201,6 +1267,29 @@ class StatusLog(QListWidget):
         self.clear()
         self._sync_pulse()
 
+    def set_accent(self, color: str) -> None:
+        """Color of the pulse of the active line (amber normally, cool while pausing)."""
+
+        self._delegate.accent = color
+        self.viewport().update()
+
+    def pause_line(self, text: str) -> None:
+        """The run is paused: a still line (no pulse)."""
+
+        self._deactivate("done")
+        self._append(text, "paused")
+
+    def resume_line(self) -> None:
+        """The run goes on: the pause line becomes a finished line."""
+
+        count = self.count()
+
+        if count and self.item(count - 1).data(ROLE_STATE) == "paused":
+            item = self.item(count - 1)
+            item.setText("Paused, then resumed")
+            item.setData(ROLE_STATE, "done")
+            self.viewport().update()
+
     # -- internals --------------------------------------------------------
 
     def _active_item(self) -> QListWidgetItem | None:
@@ -1212,10 +1301,10 @@ class StatusLog(QListWidget):
         return None
 
     def _deactivate(self, outcome: str) -> None:
-        item = self._active_item()
+        count = self.count()
 
-        if item is not None:
-            item.setData(ROLE_STATE, outcome)
+        if count and self.item(count - 1).data(ROLE_STATE) in ("active", "paused"):
+            self.item(count - 1).setData(ROLE_STATE, outcome)
 
     def _append(self, text: str, state: str) -> None:
         bar = self.verticalScrollBar()
@@ -1283,6 +1372,53 @@ class CancelButton(QPushButton):
 
         super().changeEvent(event)
 
+class PauseButton(QPushButton):
+    """Pause / Resume button. Same hover rule as the Cancel button: the icon
+    turns white while the mouse is over it (the button fills with its color).
+    `set_mode("pause")` is cool blue, `set_mode("resume")` is green."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__("  Pause", parent)
+
+        self.setObjectName("pauseButton")
+        self.setIconSize(QSize(22, 22))
+
+        # mode -> (normal icon, hover icon)
+        self._icons = {
+            "pause": (pause_icon(22, PAUSE_COLOR), pause_icon(22, "#FFFFFF")),
+            "resume": (resume_icon(22, GREEN), resume_icon(22, "#FFFFFF")),
+        }
+        self._mode = "pause"
+        self._apply_mode()
+
+    def set_mode(self, mode: str) -> None:
+        if mode != self._mode:
+            self._mode = mode
+            self._apply_mode()
+
+    def _apply_mode(self) -> None:
+        self.setText("  Pause" if self._mode == "pause" else "  Resume")
+        self.setProperty("mode", self._mode)
+        self.setIcon(self._icons[self._mode][0])
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+    def enterEvent(self, event):
+        if self.isEnabled():
+            self.setIcon(self._icons[self._mode][1])
+
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.setIcon(self._icons[self._mode][0])
+        super().leaveEvent(event)
+
+    def changeEvent(self, event):
+        if event.type() == QEvent.Type.EnabledChange:
+            self.setIcon(self._icons[self._mode][0])
+
+        super().changeEvent(event)
+
 # ---------------------------------------------------------------------
 # The page
 # ---------------------------------------------------------------------
@@ -1321,6 +1457,8 @@ class RunPage(QWidget):
     back_requested = Signal()
     cancel_requested = Signal()
     next_requested = Signal()
+    pause_requested = Signal()
+    resume_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -1332,6 +1470,9 @@ class RunPage(QWidget):
         self._total = 1
         self._first_best: float | None = None
         self._first_generation = 0
+        
+        self._paused_ms = 0  # total time spent in the state Paused (not counted as run time)
+        self._pause_clock = QElapsedTimer()
 
         self._clock = QElapsedTimer()
         self._ticker = QTimer(self)
@@ -1525,6 +1666,11 @@ class RunPage(QWidget):
         self.back_button.setMinimumSize(110, 42)
         self.back_button.clicked.connect(self._on_back_clicked)
 
+        self.pause_button = PauseButton()
+        self.pause_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.pause_button.setMinimumSize(150, 42)
+        self.pause_button.clicked.connect(self._on_pause_clicked)
+
         self.cancel_button = CancelButton("  Cancel")
         self.cancel_button.setObjectName("cancelButton")
         self.cancel_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -1545,11 +1691,11 @@ class RunPage(QWidget):
         footer.setSpacing(10)
         footer.addWidget(self.back_button)
         footer.addStretch(1)
+        footer.addWidget(self.pause_button)
         footer.addWidget(self.cancel_button)
         footer.addWidget(self.next_button)
 
         return footer
-
     # -- feeding the page (called by the wizard) ----------------------------
 
     def start(self, total_generations: int, dcr_goal: float = 1.0) -> None:
@@ -1558,6 +1704,9 @@ class RunPage(QWidget):
         self._total = max(1, int(total_generations))
         self._first_best = None
         self._first_cv = 0.0
+
+        self._paused_ms = 0
+        self._pause_clock.invalidate()
 
         self.chart.clear()
         self.chart.set_total(self._total)
@@ -1665,7 +1814,7 @@ class RunPage(QWidget):
         elif state == FAILED:
             self.log.finish("error", f"The run failed: {message}" if message else "The run failed.")
 
-        if state not in (RUNNING, CANCELLING):
+        if state not in (RUNNING, CANCELLING, PAUSING):
             self._ticker.stop()
             self._update_elapsed()
 
@@ -1683,7 +1832,13 @@ class RunPage(QWidget):
 
     def _update_elapsed(self) -> None:
         elapsed = self._clock.elapsed() if self._clock.isValid() else 0
-        self.elapsed.setText(f"Elapsed {_format_clock(elapsed)}")
+        elapsed -= self._paused_ms
+
+        if self._pause_clock.isValid():
+            elapsed -= self._pause_clock.elapsed()
+
+        suffix = "  (paused)" if self._state == PAUSED else ""
+        self.elapsed.setText(f"Elapsed {_format_clock(elapsed)}{suffix}")
 
     def _apply_state(self, state: str) -> None:
         text, color, percent_color, subtitle = STATE_INFO[state]
@@ -1699,34 +1854,59 @@ class RunPage(QWidget):
         self.percent.setStyleSheet(f"color: {percent_color};")
         self.subtitle.setText(subtitle)
         self.bar.set_state(state)
+        self.log.set_accent(PAUSE_COLOR if state in (PAUSING, PAUSED) else AMBER)
 
-        active = state in (RUNNING, CANCELLING)
+        active = state in (RUNNING, CANCELLING, PAUSING, PAUSED)
+
+        self.pause_button.setVisible(active)
+        self.pause_button.set_mode("resume" if state == PAUSED else "pause")
+        self.pause_button.setEnabled(state in (RUNNING, PAUSED))
+        self.pause_button.setToolTip(
+            "Continue the run." if state == PAUSED
+            else "Pause at the next safe point; nothing is lost."
+        )
 
         self.cancel_button.setVisible(active)
-        self.cancel_button.setEnabled(state == RUNNING)
+        self.cancel_button.setEnabled(state in (RUNNING, PAUSING, PAUSED))
         self.back_button.setEnabled(not active)
         self.next_button.setEnabled(state == FINISHED)
         self.back_button.setToolTip(
             "Cancel the run first to go back." if active else "Back to the settings"
         )
 
+
     def _on_cancel_clicked(self) -> None:
-        if self._state != RUNNING:
+        cancellable = (RUNNING, PAUSING, PAUSED)
+
+        if self._state not in cancellable:
             return
+
+        if self._state == PAUSED:
+            text = (
+                "Stop the run now?\n\n"
+                "The run is paused. If you cancel it, it cannot be resumed. "
+                "You can go back afterwards and change the settings."
+            )
+        else:
+            text = (
+                "Stop the evolution now?\n\n"
+                "The operation in progress finishes first, then the run stops. "
+                "You can go back afterwards and change the settings."
+            )
 
         answer = QMessageBox.question(
             self,
             "Cancel the run",
-            "Stop the evolution now?\n\n"
-            "The operation in progress finishes first, then the run stops. "
-            "You can go back afterwards and change the settings.",
+            text,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
 
-        if answer != QMessageBox.StandardButton.Yes or self._state != RUNNING:
+        # The state may have changed while the question was open (Pausing -> Paused).
+        if answer != QMessageBox.StandardButton.Yes or self._state not in cancellable:
             return
 
+        self._end_pause()
         self._state = CANCELLING
         self._apply_state(CANCELLING)
         self.cancel_requested.emit()
@@ -1736,6 +1916,41 @@ class RunPage(QWidget):
             return
 
         self.back_requested.emit()
+
+    def _on_pause_clicked(self) -> None:
+        if self._state == RUNNING:
+            self._state = PAUSING
+            self._apply_state(PAUSING)
+            self.pause_requested.emit()
+        elif self._state == PAUSED:
+            self._end_pause()
+            self.log.resume_line()
+            self._state = RUNNING
+            self._apply_state(RUNNING)
+            self.resume_requested.emit()
+
+    def on_paused(self) -> None:
+        """The run reached its pause point and sleeps (called by the wizard)."""
+
+        if self._state != PAUSING:  # for example Cancel was pressed meanwhile
+            return
+
+        self._state = PAUSED
+        self._pause_clock.start()
+        self._ticker.stop()
+        self._update_elapsed()
+        self.log.pause_line("Paused: all data is kept. Press Resume to continue")
+        self._apply_state(PAUSED)
+
+    def _end_pause(self) -> None:
+        """Leave the state Paused: its time is not run time, the clock goes on."""
+
+        if self._pause_clock.isValid():
+            self._paused_ms += self._pause_clock.elapsed()
+            self._pause_clock.invalidate()
+            self._ticker.start()
+            self._update_elapsed()
+
 
     # -- final box ----------------------------------------------------------
     
