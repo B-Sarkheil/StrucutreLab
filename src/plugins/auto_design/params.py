@@ -18,6 +18,25 @@ from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
+class SeismicParams:
+    """Validated values of the seismic area of the Constraint settings page
+    (Seismic Base Shear Calculation Based on ASCE7). Only stored for now;
+    the analysis step will use them."""
+
+    massSourcePattern: str  # load pattern added to the mass source ("" = None)
+    seismicPatternX: str  # seismic load pattern in the X direction
+    seismicPatternY: str  # seismic load pattern in the Y direction
+    modalMassRatio: float  # first period above this modal participation mass ratio, 0..1
+    rx: float  # response modification coefficient R, X direction, > 0
+    ry: float  # response modification coefficient R, Y direction, > 0
+    tl: float  # long-period transition period, >= 0
+    s1: float  # >= 0
+    sd1: float  # >= 0
+    sds: float  # >= 0
+    ie: float  # importance factor, > 0
+
+
+@dataclass(frozen=True)
 class ConstraintParams:
     """Validated values of the Constraint settings page (step 4.2)."""
 
@@ -28,6 +47,7 @@ class ConstraintParams:
     deflectionCombo: str = ""  # load combination of the deflection check
     updateSeismicLoads: bool = False  # update the seismic loads of every offspring model
     columnWidthRule: bool = True  # columns at least as wide as the flange of their beams (step 8.0 / 9.1.6)
+    seismic: SeismicParams | None = None  # values of the seismic area; None = "Update Seismic Loads" is off
 
 
 @dataclass(frozen=True)

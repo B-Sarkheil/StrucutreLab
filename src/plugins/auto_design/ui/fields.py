@@ -185,12 +185,17 @@ def parse_int(field: Field) -> int | None:
 
 
 def parse_float(
-    field: Field, *, minimum_exclusive: float = 0.0, maximum: float | None = None
+    field: Field,
+    *,
+    minimum_exclusive: float = 0.0,
+    maximum: float | None = None,
+    allow_zero: bool = False,
 ) -> float | None:
     """Number from `field`, or None (with an inline error).
 
-    With `maximum` the accepted range is 0..maximum; otherwise the value
-    must be greater than `minimum_exclusive`.
+    With `maximum` the accepted range is 0..maximum; with `allow_zero` the
+    value must be zero or positive; otherwise it must be greater than
+    `minimum_exclusive`.
     """
 
     text = field.text().replace(",", ".")
@@ -209,8 +214,13 @@ def parse_float(
         if not 0.0 <= value <= maximum:
             field.set_error(f"Enter a value between 0 and {maximum:g}.")
             return None
+    elif allow_zero:
+        if value < 0.0:
+            field.set_error("Enter zero or a positive number.")
+            return None
     elif value <= minimum_exclusive:
         field.set_error("Enter a positive number.")
         return None
 
     return value
+

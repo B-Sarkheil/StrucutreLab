@@ -48,6 +48,7 @@ class _RunWorker(QThread):
     succeeded = Signal(object)  # GAContext
     failed = Signal(str)
     cancelled = Signal()
+    paused = Signal()  # the run reached a safe point and sleeps
 
     def __init__(self, context: GAContext, parent: QWidget | None = None):
         super().__init__(parent)
@@ -57,6 +58,7 @@ class _RunWorker(QThread):
         monitor.on_status = self.status.emit
         monitor.on_progress = self.progress.emit
         monitor.on_generation = self.generation.emit
+        monitor.on_paused = self.paused.emit
 
     def run(self) -> None:
         try:
@@ -323,6 +325,26 @@ class AutoDesignWizard(QStackedWidget):
             constraints.columnWidthRule,
         )
 
+        seismic = constraints.seismic
+
+        if seismic is not None:
+            logger.info(
+                "Step 4.2 - Seismic base shear (ASCE7): mass source pattern=%s, "
+                "X pattern=%s, Y pattern=%s, modal mass ratio=%.4g, Rx=%.4g, Ry=%.4g, "
+                "TL=%.4g, S1=%.4g, Sd1=%.4g, Sds=%.4g, Ie=%.4g",
+                seismic.massSourcePattern or "(none)",
+                seismic.seismicPatternX,
+                seismic.seismicPatternY,
+                seismic.modalMassRatio,
+                seismic.rx,
+                seismic.ry,
+                seismic.tl,
+                seismic.s1,
+                seismic.sd1,
+                seismic.sds,
+                seismic.ie,
+            )
+
         self._show_ga_settings()
 
     def _first_generation_count(self) -> int | None:
@@ -435,6 +457,8 @@ class AutoDesignWizard(QStackedWidget):
             page.cancel_requested.connect(self._on_cancel_requested)
             page.back_requested.connect(self._back_to_ga_settings)
             page.next_requested.connect(self._show_typing)
+            page.pause_requested.connect(self._on_pause_requested)
+            page.resume_requested.connect(self._on_resume_requested)
 
             self._run_page = page
             self.addWidget(page)
@@ -477,6 +501,7 @@ class AutoDesignWizard(QStackedWidget):
         worker.status.connect(page.add_status)
         worker.progress.connect(page.set_progress)
         worker.generation.connect(page.add_generation)
+        worker.paused.connect(page.on_paused)
         worker.succeeded.connect(self._on_run_succeeded)
         worker.failed.connect(self._on_run_failed)
         worker.cancelled.connect(self._on_run_cancelled)
@@ -492,6 +517,14 @@ class AutoDesignWizard(QStackedWidget):
         if self._run_context is not None:
             self._run_context.monitor.cancel()
 
+    def _on_pause_requested(self) -> None:
+        if self._run_context is not None:
+            self._run_context.monitor.pause()
+
+    def _on_resume_requested(self) -> None:
+        if self._run_context is not None:
+            self._run_context.monitor.resume()
+    
     def _back_to_ga_settings(self) -> None:
         # The run page only allows Back once the run has stopped.
         if self._run_worker is None and self._ga_page is not None:

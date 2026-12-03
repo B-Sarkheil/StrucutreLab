@@ -1,4 +1,4 @@
-"""Auto Design - step 4.2: Constraint settings (after the Frame types page, step 3;
+"""Auto Design - step 4.2: Constraint settings (after the Linked frames page, step 4.1;
 the GA settings page, step 4.3, follows).
 
 Collects the constraint settings of the run:
@@ -11,11 +11,18 @@ Collects the constraint settings of the run:
 * Deflection Combination: one of the load combinations of the reference
   model (combo box; `SapClient.load_combination_names` is called in a
   worker thread; this page makes no SAP2000 call of its own),
-* the option "Update Seismic Loads for Each Offspring" (moved here from the
-  GA settings page).
+* the option "Always select columns with higher width/height against beams",
+* the option "Update Seismic Loads for Each Offspring" (last on the page).
+  When it is checked, the area "Seismic Base Shear Calculation Based on
+  ASCE7" appears: the load pattern added to the mass source (or None), the
+  seismic load patterns in X and Y (taken from the model by the same worker
+  thread, `SapClient.load_pattern_names`), the modal participation mass
+  ratio and Rx, Ry, TL, S1, Sd1, Sds, Ie. The values are validated only
+  when the option is checked and are emitted as `SeismicParams`
+  (`ConstraintParams.seismic`; None = the option is off).
 
 Values are validated when Next is pressed; on success the page emits
-`next_requested` with a `ConstraintParams`. Back returns to the frame types
+`next_requested` with a `ConstraintParams`. Back returns to the linked frames
 page. The page is created once per reference file, so typed values survive
 Back / Next.
 """
@@ -38,7 +45,7 @@ from PySide6.QtWidgets import (
 )
 
 from src.core.sap_client import SapClient
-from src.plugins.auto_design.params import ConstraintParams
+from src.plugins.auto_design.params import ConstraintParams, SeismicParams
 from src.plugins.auto_design.ui.fields import (
     FORM_STYLE,
     FancyCheckBox,
@@ -46,7 +53,7 @@ from src.plugins.auto_design.ui.fields import (
     parse_float,
     parse_int,
 )
-from src.ui.theme import CYAN, DANGER, INK_HI, PAPER, STEEL
+from src.ui.theme import CYAN, DANGER, FONT_TITLE, INK_DEEP, INK_HI, PAPER, RULE_HI, STEEL
 from src.ui.widgets import arrow_icon
 
 logger = logging.getLogger(__name__)
@@ -77,13 +84,26 @@ PAGE_STYLE = f"""
         background: {CYAN};
         border-radius: 2px;
     }}
+    QFrame#seismicArea {{
+        background: {INK_DEEP};
+        border: 1px solid {RULE_HI};
+        border-radius: 10px;
+    }}
+    QLabel#seismicTitle {{
+        background: transparent;
+        color: {CYAN};
+        font-family: "{FONT_TITLE}";
+        font-size: 11pt;
+        font-weight: 600;
+    }}
 """
 
 
 class _ComboLoader(QThread):
-    """Opens the reference model and reads its load combinations (off the UI thread)."""
+    """Opens the reference model and reads its load combinations and load
+    patterns (off the UI thread)."""
 
-    loaded = Signal(list)
+    loaded = Signal(list, list)  # load combinations, load patterns
     failed = Signal(str)
 
     def __init__(self, client: SapClient, sap_path: str, parent: QWidget | None = None):
@@ -95,12 +115,13 @@ class _ComboLoader(QThread):
         try:
             self._client.open_model(self._sap_path)
             names = self._client.load_combination_names()
+            patterns = self._client.load_pattern_names()
         except Exception as exc:
-            logger.exception("Could not read the load combinations from SAP2000")
+            logger.exception("Could not read the load combinations / patterns from SAP2000")
             self.failed.emit(str(exc) or exc.__class__.__name__)
             return
 
-        self.loaded.emit(names)
+        self.loaded.emit(names, patterns)
 
 
 class ConstraintSettingsPage(QWidget):
@@ -117,7 +138,8 @@ class ConstraintSettingsPage(QWidget):
 
         self._loader: _ComboLoader | None = None
         self._loading = False
-        self._loaded = False
+        self._loaded = False  # the model has load combinations
+        self._patterns_loaded = False  # the model has load patterns
 
         self.setObjectName("page")
         self.setStyleSheet(FORM_STYLE + PAGE_STYLE)
@@ -151,7 +173,7 @@ class ConstraintSettingsPage(QWidget):
         layout.addWidget(subtitle)
         layout.addSpacing(14)
 
-        # Status line + progress + error (loading of the load combinations)
+        # Status line + progress + error (loading of the load combinations / patterns)
         self.status = QLabel("")
         self.status.setObjectName("statusText")
         self.status.setWordWrap(True)
@@ -221,17 +243,18 @@ class ConstraintSettingsPage(QWidget):
         card_layout.addLayout(grid)
         card_layout.addSpacing(8)
 
-        # Deflection combination (combo box + Retry when the reading failed)
+        # Deflection combination (combo box + Reload when the reading failed)
         combo_label = QLabel("Deflection Combination")
         combo_label.setObjectName("fieldLabel")
 
-        self.combo = QComboBox()
-        self.combo.setMinimumHeight(34)
-        self.combo.setMaxVisibleItems(15)
-        self.combo.currentIndexChanged.connect(self._clear_combo_error)
+        self.combo = self._make_combo()
+        self.combo_error = self._make_error_label()
+        self.combo.currentIndexChanged.connect(lambda *_: self.combo_error.setText(""))
 
         self.retry_button = QPushButton("Reload")
-        self.retry_button.setToolTip("Read the load combinations of the model again")
+        self.retry_button.setToolTip(
+            "Read the load combinations and load patterns of the model again"
+        )
         self.retry_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.retry_button.setMinimumHeight(34)
         self.retry_button.clicked.connect(self.start_loading)
@@ -241,22 +264,14 @@ class ConstraintSettingsPage(QWidget):
         combo_row.addWidget(self.combo, 1)
         combo_row.addWidget(self.retry_button)
 
-        self.combo_error = QLabel("")
-        self.combo_error.setObjectName("fieldError")
-        self.combo_error.setFixedHeight(Field.ERROR_HEIGHT)
-
         card_layout.addWidget(combo_label)
         card_layout.addSpacing(4)
         card_layout.addLayout(combo_row)
         card_layout.addWidget(self.combo_error)
         card_layout.addSpacing(16)
 
-        # Option moved here from the GA settings page
-        self.updateSeismicLoads = FancyCheckBox("Update Seismic Loads for Each Offspring")
-        self.updateSeismicLoads.setChecked(False)
-        card_layout.addWidget(self.updateSeismicLoads, 0, Qt.AlignmentFlag.AlignLeft)
-
-        card_layout.addSpacing(10)
+        # Column width / height rule (above the seismic option, so the seismic
+        # area always has room below the last check box)
         self.columnWidthRule = FancyCheckBox("Always select columns with higher width/height against beams")
         self.columnWidthRule.setChecked(True)
         self.columnWidthRule.setToolTip(
@@ -265,6 +280,97 @@ class ConstraintSettingsPage(QWidget):
             "column section are removed, and the columns of every child are repaired."
         )
         card_layout.addWidget(self.columnWidthRule, 0, Qt.AlignmentFlag.AlignLeft)
+
+        card_layout.addSpacing(10)
+
+        self.updateSeismicLoads = FancyCheckBox("Update Seismic Loads for Each Offspring")
+        self.updateSeismicLoads.setChecked(False)
+        card_layout.addWidget(self.updateSeismicLoads, 0, Qt.AlignmentFlag.AlignLeft)
+
+        # -------------------------------------------------------------
+        # Seismic area (visible only while "Update Seismic Loads" is checked)
+        # -------------------------------------------------------------
+
+        self.seismicArea = QFrame()
+        self.seismicArea.setObjectName("seismicArea")
+
+        area_layout = QVBoxLayout(self.seismicArea)
+        area_layout.setContentsMargins(20, 16, 20, 16)
+        area_layout.setSpacing(0)
+
+        area_title = QLabel("Seismic Base Shear Calculation Based on ASCE7")
+        area_title.setObjectName("seismicTitle")
+        area_layout.addWidget(area_title)
+        area_layout.addSpacing(12)
+
+        self.massSourceCombo = self._make_combo()
+        self.massSourceError = self._make_error_label()
+        self.seismicXCombo = self._make_combo()
+        self.seismicXError = self._make_error_label()
+        self.seismicYCombo = self._make_combo()
+        self.seismicYError = self._make_error_label()
+
+        for combo, error in (
+            (self.massSourceCombo, self.massSourceError),
+            (self.seismicXCombo, self.seismicXError),
+            (self.seismicYCombo, self.seismicYError),
+        ):
+            combo.currentIndexChanged.connect(
+                lambda *_args, label=error: label.setText("")
+            )
+
+        self._add_pattern_block(
+            area_layout,
+            "Load pattern that must be add in mass source (if any)",
+            self.massSourceCombo,
+            self.massSourceError,
+        )
+        self._add_pattern_block(
+            area_layout,
+            "Seismic load pattern in X direction",
+            self.seismicXCombo,
+            self.seismicXError,
+        )
+        self._add_pattern_block(
+            area_layout,
+            "Seismic load pattern in Y direction",
+            self.seismicYCombo,
+            self.seismicYError,
+        )
+
+        self.seismicModalRatio = Field(
+            "Use the first period higher than this modal participation mass ratio",
+            "Number from 0 to 1",
+        )
+        area_layout.addWidget(self.seismicModalRatio)
+
+        self.seismicRx = Field("Rx", "Positive number")
+        self.seismicRy = Field("Ry", "Positive number")
+        self.seismicTL = Field("TL", "Zero or positive number")
+        self.seismicS1 = Field("S1", "Zero or positive number")
+        self.seismicSd1 = Field("Sd1", "Zero or positive number")
+        self.seismicSds = Field("Sds", "Zero or positive number")
+        self.seismicIe = Field("Ie", "Positive number")
+
+        seismic_grid = QGridLayout()
+        seismic_grid.setHorizontalSpacing(24)
+        seismic_grid.setVerticalSpacing(2)
+        seismic_grid.setColumnStretch(0, 1)
+        seismic_grid.setColumnStretch(1, 1)
+        seismic_grid.addWidget(self.seismicRx, 0, 0)
+        seismic_grid.addWidget(self.seismicRy, 0, 1)
+        seismic_grid.addWidget(self.seismicTL, 1, 0)
+        seismic_grid.addWidget(self.seismicS1, 1, 1)
+        seismic_grid.addWidget(self.seismicSd1, 2, 0)
+        seismic_grid.addWidget(self.seismicSds, 2, 1)
+        seismic_grid.addWidget(self.seismicIe, 3, 0)
+        area_layout.addLayout(seismic_grid)
+
+        self.seismicArea.setVisible(False)
+        self.updateSeismicLoads.toggled.connect(self.seismicArea.setVisible)
+
+        card_layout.addSpacing(14)
+        card_layout.addWidget(self.seismicArea)
 
         layout.addWidget(card)
         layout.addSpacing(28)
@@ -304,10 +410,68 @@ class ConstraintSettingsPage(QWidget):
             self.deflectionDivisor,
             self.elementCoefficient,
             self.generalCoefficient,
+            self.seismicModalRatio,
+            self.seismicRx,
+            self.seismicRy,
+            self.seismicTL,
+            self.seismicS1,
+            self.seismicSd1,
+            self.seismicSds,
+            self.seismicIe,
         ):
             field.edit.returnPressed.connect(self._on_next)
 
         self._set_loading(False)
+
+    # -----------------------------------------------------------------
+    # Small builders
+    # -----------------------------------------------------------------
+
+    @staticmethod
+    def _make_combo() -> QComboBox:
+        combo = QComboBox()
+        combo.setMinimumHeight(34)
+        combo.setMaxVisibleItems(15)
+        return combo
+
+    @staticmethod
+    def _make_error_label() -> QLabel:
+        label = QLabel("")
+        label.setObjectName("fieldError")
+        label.setFixedHeight(Field.ERROR_HEIGHT)
+        return label
+
+    @staticmethod
+    def _add_pattern_block(
+        parent_layout: QVBoxLayout, caption: str, combo: QComboBox, error: QLabel
+    ) -> None:
+        label = QLabel(caption)
+        label.setObjectName("fieldLabel")
+        label.setWordWrap(True)
+
+        parent_layout.addWidget(label)
+        parent_layout.addSpacing(4)
+        parent_layout.addWidget(combo)
+        parent_layout.addWidget(error)
+        parent_layout.addSpacing(2)
+
+    @staticmethod
+    def _fill_combo(combo: QComboBox, names: list, first_text: str) -> None:
+        """Replace the items; item 0 (data None) is `first_text`. The old
+        choice is kept when it still exists."""
+
+        previous = combo.currentData()
+
+        combo.blockSignals(True)
+        combo.clear()
+        combo.addItem(first_text, None)
+
+        for name in names:
+            combo.addItem(name, name)
+
+        position = combo.findData(previous) if previous else -1
+        combo.setCurrentIndex(max(0, position))
+        combo.blockSignals(False)
 
     # -----------------------------------------------------------------
     # Deflection preview
@@ -319,11 +483,11 @@ class ConstraintSettingsPage(QWidget):
         self.deflection_preview.setText(f"= L / {shown}")
 
     # -----------------------------------------------------------------
-    # Loading of the load combinations
+    # Loading of the load combinations and load patterns
     # -----------------------------------------------------------------
 
     def start_loading(self) -> None:
-        """Open the reference model and read its load combinations."""
+        """Open the reference model and read its load combinations and load patterns."""
 
         if self._loader is not None and self._loader.isRunning():
             return
@@ -342,29 +506,25 @@ class ConstraintSettingsPage(QWidget):
         self.message.setVisible(False)
 
         if loading:
-            self.status.setText("Reading the load combinations of the model…")
+            self.status.setText("Reading the load combinations and load patterns of the model…")
 
         self._sync_controls()
 
-    def _on_loaded(self, names: list) -> None:
-        previous = self.combo.currentData()
-
-        self.combo.blockSignals(True)
-        self.combo.clear()
-        self.combo.addItem("Select a combination…", None)
-
-        for name in names:
-            self.combo.addItem(name, name)
-
-        position = self.combo.findData(previous) if previous else -1
-        self.combo.setCurrentIndex(max(0, position))  # keeps the old choice when it still exists
-        self.combo.blockSignals(False)
+    def _on_loaded(self, names: list, patterns: list) -> None:
+        self._fill_combo(self.combo, names, "Select a combination…")
+        self._fill_combo(self.massSourceCombo, patterns, "None")
+        self._fill_combo(self.seismicXCombo, patterns, "Select a load pattern…")
+        self._fill_combo(self.seismicYCombo, patterns, "Select a load pattern…")
 
         self._loaded = bool(names)
+        self._patterns_loaded = bool(patterns)
         self._set_loading(False)
 
         if names:
-            self.status.setText(f"{len(names)} load combinations found in the model.")
+            self.status.setText(
+                f"{len(names)} load combinations and {len(patterns)} load patterns "
+                "found in the model."
+            )
         else:
             self.status.setText("")
             self.message.setText("The model has no load combinations.")
@@ -372,19 +532,82 @@ class ConstraintSettingsPage(QWidget):
 
     def _on_failed(self, error: str) -> None:
         self._loaded = False
+        self._patterns_loaded = False
         self._set_loading(False)
         self.status.setText("")
-        self.message.setText(f"Could not read the load combinations from SAP2000: {error}")
+        self.message.setText(
+            f"Could not read the load combinations / patterns from SAP2000: {error}"
+        )
         self.message.setVisible(True)
 
     def _sync_controls(self) -> None:
         self.combo.setEnabled(not self._loading and self._loaded)
+        self.massSourceCombo.setEnabled(not self._loading)
+        self.seismicXCombo.setEnabled(not self._loading and self._patterns_loaded)
+        self.seismicYCombo.setEnabled(not self._loading and self._patterns_loaded)
         self.retry_button.setEnabled(not self._loading)
         self.back_button.setEnabled(not self._loading)
         self.next_button.setEnabled(not self._loading)
 
-    def _clear_combo_error(self, *_args) -> None:
-        self.combo_error.setText("")
+    # -----------------------------------------------------------------
+    # Seismic area
+    # -----------------------------------------------------------------
+
+    def _read_seismic(self) -> SeismicParams | None:
+        """Validate the seismic area. All errors are shown together; returns
+        None when anything is wrong."""
+
+        mass = self.massSourceCombo.currentData()
+        pattern_x = self.seismicXCombo.currentData()
+        pattern_y = self.seismicYCombo.currentData()
+
+        missing = (
+            "Choose the load pattern."
+            if self._patterns_loaded
+            else "The model has no load patterns."
+        )
+
+        if pattern_x is None:
+            self.seismicXError.setText(missing)
+
+        if pattern_y is None:
+            self.seismicYError.setText(missing)
+
+        same = pattern_x is not None and pattern_x == pattern_y
+
+        if same:
+            self.seismicYError.setText("X and Y must use different load patterns.")
+
+        ratio = parse_float(self.seismicModalRatio, maximum=1.0)
+        rx = parse_float(self.seismicRx)
+        ry = parse_float(self.seismicRy)
+        tl = parse_float(self.seismicTL, allow_zero=True)
+        s1 = parse_float(self.seismicS1, allow_zero=True)
+        sd1 = parse_float(self.seismicSd1, allow_zero=True)
+        sds = parse_float(self.seismicSds, allow_zero=True)
+        ie = parse_float(self.seismicIe)
+
+        if (
+            pattern_x is None
+            or pattern_y is None
+            or same
+            or None in (ratio, rx, ry, tl, s1, sd1, sds, ie)
+        ):
+            return None
+
+        return SeismicParams(
+            massSourcePattern=str(mass) if mass is not None else "",
+            seismicPatternX=str(pattern_x),
+            seismicPatternY=str(pattern_y),
+            modalMassRatio=ratio,
+            rx=rx,
+            ry=ry,
+            tl=tl,
+            s1=s1,
+            sd1=sd1,
+            sds=sds,
+            ie=ie,
+        )
 
     # -----------------------------------------------------------------
     # Next
@@ -404,7 +627,14 @@ class ConstraintSettingsPage(QWidget):
         if combo is None:
             self.combo_error.setText("Choose the deflection combination.")
 
-        if None in (dcr_goal, divisor, element, general, combo):
+        seismic = None
+        seismic_ok = True
+
+        if self.updateSeismicLoads.isChecked():
+            seismic = self._read_seismic()
+            seismic_ok = seismic is not None
+
+        if None in (dcr_goal, divisor, element, general, combo) or not seismic_ok:
             return
 
         self.next_requested.emit(
@@ -416,5 +646,6 @@ class ConstraintSettingsPage(QWidget):
                 deflectionCombo=str(combo),
                 updateSeismicLoads=self.updateSeismicLoads.isChecked(),
                 columnWidthRule=self.columnWidthRule.isChecked(),
+                seismic=seismic,
             )
         )

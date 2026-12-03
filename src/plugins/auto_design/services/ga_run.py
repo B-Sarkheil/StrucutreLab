@@ -300,6 +300,26 @@ def _member_done(ctx: GAContext) -> None:
     ctx.doneMembers += 1
     ctx.monitor.progress(ctx.doneMembers / max(1, ctx.totalMembers))
 
+def _pause_point(ctx: GAContext, where: str) -> None:
+    """A safe place to pause the run: nothing is half done here (no model is
+    being edited, saved or analyzed). The thread sleeps inside the monitor, so
+    `ctx` and every local variable of the caller stay as they are.
+
+    After a pause SAP2000 is prepared again: the connection is checked
+    (and made again when SAP2000 was closed) and the reference model is
+    reopened, which is the same clean start that `_make_member` makes."""
+
+    if not ctx.monitor.pause_point(where):
+        return
+
+    ctx.monitor.status("Resuming: checking the SAP2000 connection")
+
+    if not ctx.sap.is_alive():
+        ctx.monitor.status("Resuming: SAP2000 does not answer, connecting again")
+        ctx.sap.reconnect()
+
+    ctx.monitor.status("Resuming: opening the reference model again")
+    ctx.sap.open_model(ctx.sapPath, reuse_open=False)
 
 def _make_member(
     ctx: GAContext, generation: int, member: int, total: int, genes: dict[str, str]
@@ -524,6 +544,7 @@ def step8_initial_population(ctx: GAContext) -> None:
     # 8.2  the other members
     for i in range(1, total):
         member = 1 + i
+        _pause_point(ctx, f"Generation 1, before member {member} of {total}")
         ctx.monitor.status(f"Generation 1: building member {member} of {total}")
 
         # 8.2.1  a random allowed section for every unit, 8.2.2 Save As,
@@ -577,6 +598,7 @@ def step8_resume_population(ctx: GAContext) -> None:
     ctx.generation = 1
 
     for position, (source_name, source) in enumerate(models, start=1):
+        _pause_point(ctx, f"Generation 1, before model {position} of {count}")
         name = member_name(1, position)
 
         ctx.monitor.status(
@@ -724,6 +746,7 @@ def step9_generations(ctx: GAContext) -> None:
             # 9.1.7  model and fitness of both children (members N+1 .. 2N)
             for offset, genes in enumerate(children):
                 member = total + 2 * (m - 1) + 1 + offset
+                _pause_point(ctx, f"Generation {g}, before member {member} of {2 * total}")
                 ctx.monitor.status(
                     f"Generation {g}: building member {member} of {2 * total}"
                 )
@@ -733,6 +756,7 @@ def step9_generations(ctx: GAContext) -> None:
             "Step 9.1 - Children: g=%d, count=%d, folder=Generation-%d", g, len(ctx.offspring), g
         )
 
+        _pause_point(ctx, f"Generation {g}, before selecting the survivors")
         _step9_2_next_generation(ctx, g, total, selection_key)
         _report_generation(ctx, g + 1)
 
@@ -820,6 +844,7 @@ def run_ga(ctx: GAContext) -> None:
     prepare_database_folder(ctx)
 
     for step in steps:
+        _pause_point(ctx, f"before {step.__name__}")
         step(ctx)
 
     best = min(ctx.population, key=selection_key)

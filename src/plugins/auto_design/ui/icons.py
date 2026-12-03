@@ -148,3 +148,67 @@ def cancel_icon(
         icon.addPixmap(pixmap, mode)
 
     return icon
+
+def pause_icon(
+    size: int = 20, color: str = "#FFFFFF", disabled_color: str = STEEL_DIM
+) -> QIcon:
+    """Pause icon: two rounded bars. Colors follow the button (normal / disabled)."""
+
+    icon = QIcon()
+    scale = 2  # draw at 2x so it stays sharp on high-DPI screens
+
+    for mode, tone in (
+        (QIcon.Mode.Normal, color),
+        (QIcon.Mode.Disabled, disabled_color),
+    ):
+        pixmap = QPixmap(size * scale, size * scale)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        pixmap.setDevicePixelRatio(scale)
+
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(tone))
+
+        bar_w = size * 0.20
+        bar_h = size * 0.56
+        gap = size * 0.16
+        left = (size - (2 * bar_w + gap)) / 2
+        top = (size - bar_h) / 2
+
+        for x in (left, left + bar_w + gap):
+            painter.drawRoundedRect(QRectF(x, top, bar_w, bar_h), bar_w * 0.3, bar_w * 0.3)
+
+        painter.end()
+        icon.addPixmap(pixmap, mode)
+
+    return icon
+
+
+def resume_icon(
+    size: int = 20, color: str = "#FFFFFF", disabled_color: str = STEEL_DIM
+) -> QIcon:
+    """Resume icon: a play triangle. Colors follow the button (normal / disabled)."""
+
+    icon = QIcon()
+    scale = 2
+
+    for mode, tone in (
+        (QIcon.Mode.Normal, color),
+        (QIcon.Mode.Disabled, disabled_color),
+    ):
+        pixmap = QPixmap(size * scale, size * scale)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        pixmap.setDevicePixelRatio(scale)
+
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        _paint_play(
+            painter,
+            QRectF(size * 0.30, size * 0.22, size * 0.46, size * 0.56),
+            QColor(tone),
+        )
+        painter.end()
+        icon.addPixmap(pixmap, mode)
+
+    return icon
