@@ -67,6 +67,12 @@ def _load_api(dll_path: Path):
     return SAP2000v1
 
 
+def _return_code(result) -> int:
+    """Return code of a call whose ref parameters pythonnet may give back as a tuple."""
+
+    return int(result[0]) if isinstance(result, tuple) else int(result)
+
+
 class SapClient:
     """A live connection to one SAP2000 instance."""
 
@@ -225,22 +231,40 @@ class SapClient:
 
         return [str(name) for name in list(names or [])[: int(count)]]
 
-    def load_combination_names(self) -> list[str]:
-        """Names of all load combinations defined in the open model
-        (`RespCombo.GetNameList`), in the order SAP2000 gives them."""
+    def load_pattern_names(self) -> list[str]:
+        """Names of all load patterns defined in the open model
+        (`LoadPatterns.GetNameList`), in the order SAP2000 gives them."""
 
-        result = self.model.RespCombo.GetNameList(0, None)
+        result = self.model.LoadPatterns.GetNameList(0, None)
 
         # pythonnet returns (ret, NumberNames, MyName) for ref parameters.
         if not isinstance(result, tuple) or len(result) < 3:
-            raise SapError(f"Unexpected result of RespCombo.GetNameList: {result!r}")
+            raise SapError(f"Unexpected result of LoadPatterns.GetNameList: {result!r}")
 
         ret, count, names = result[0], result[1], result[2]
 
         if ret != 0:
-            raise SapError("RespCombo.GetNameList failed.")
+            raise SapError("LoadPatterns.GetNameList failed.")
 
         return [str(name) for name in list(names or [])[: int(count)]]
+
+    def mass_source_names(self) -> list[str]:
+        """Names of all mass sources defined in the open model
+        (`SourceMass.GetNameList`), in the order SAP2000 gives them."""
+
+        result = self.model.SourceMass.GetNameList(0, None)
+
+        # pythonnet returns (ret, NumberNames, MyName) for ref parameters.
+        if not isinstance(result, tuple) or len(result) < 3:
+            raise SapError(f"Unexpected result of SourceMass.GetNameList: {result!r}")
+
+        ret, count, names = result[0], result[1], result[2]
+
+        if ret != 0:
+            raise SapError("SourceMass.GetNameList failed.")
+
+        return [str(name) for name in list(names or [])[: int(count)]]
+
 
     def load_pattern_names(self) -> list[str]:
         """Names of all load patterns defined in the open model
@@ -514,3 +538,166 @@ class SapClient:
             (str(frame), str(text))
             for frame, text in zip(list(frames or [])[:count], list(texts or [])[:count])
         ]
+
+    # -----------------------------------------------------------------
+    # Seismic update
+    # -----------------------------------------------------------------
+
+    def modal_case_names(self) -> list[str]:
+        """Names of the modal load cases (`LoadCases.GetNameList`, type Modal)."""
+
+        result = self.model.LoadCases.GetNameList(0, None, self.api.eLoadCaseType.Modal)
+
+        if not isinstance(result, tuple) or len(result) < 3:
+            raise SapError(f"Unexpected result of LoadCases.GetNameList: {result!r}")
+
+        if result[0] != 0:
+            raise SapError("LoadCases.GetNameList failed.")
+
+        return [str(name) for name in list(result[2] or [])[: int(result[1])]]
+
+    def mass_source(self, name: str) -> tuple[bool, bool, bool, bool, list[str], list[float]]:
+        """(from elements, from masses, from loads, is default, load patterns, factors)."""
+
+        result = self.model.SourceMass.GetMassSource(name, False, False, False, False, 0, None, None)
+
+        # (ret, MassFromElements, MassFromMasses, MassFromLoads, IsDefault, NumberLoads, LoadPat, SF)
+        if not isinstance(result, tuple) or len(result) != 8:
+            raise SapError(f"Unexpected result of SourceMass.GetMassSource: {result!r}")
+
+        if result[0] != 0:
+            raise SapError(f"SourceMass.GetMassSource failed for '{name}'.")
+
+        count = int(result[5])
+
+        return (
+            bool(result[1]), bool(result[2]), bool(result[3]), bool(result[4]),
+            [str(p) for p in list(result[6] or [])[:count]],
+            [float(f) for f in list(result[7] or [])[:count]],
+        )
+
+    def set_mass_source(
+        self, name: str, from_elements: bool, from_masses: bool, from_loads: bool,
+        is_default: bool, patterns: list[str], factors: list[float],
+    ) -> None:
+        from System import Array, Double, String  # type: ignore[import-not-found]
+
+        result = self.model.SourceMass.SetMassSource(
+            name, from_elements, from_masses, from_loads, is_default, len(patterns),
+            Array[String](list(patterns)), Array[Double](list(factors)),
+        )
+
+        if _return_code(result) != 0:
+            raise SapError(f"SourceMass.SetMassSource failed for '{name}'.")
+
+    def set_section_modifiers_unity(self, section: str) -> None:
+        """All 8 property modifiers of a frame section = 1."""
+
+        from System import Array, Double  # type: ignore[import-not-found]
+
+        result = self.model.PropFrame.SetModifiers(section, Array[Double]([1.0] * 8))
+
+        if _return_code(result) != 0:
+            raise SapError(f"PropFrame.SetModifiers failed for section '{section}'.")
+
+    def set_frame_modifiers_unity(self, frame: str) -> None:
+        """All 8 property modifiers assigned directly to one frame = 1."""
+
+        from System import Array, Double  # type: ignore[import-not-found]
+
+        result = self.model.FrameObj.SetModifiers(
+            frame, Array[Double]([1.0] * 8), self.api.eItemType.Objects
+        )
+
+        if _return_code(result) != 0:
+            raise SapError(f"FrameObj.SetModifiers failed for frame '{frame}'.")
+
+    def steel_design_code(self) -> str:
+        """Name of the steel design code of the model ("" when there is none)."""
+
+        result = self.model.DesignSteel.GetCode("")
+
+        if not isinstance(result, tuple) or len(result) != 2 or result[0] != 0:
+            return ""
+
+        return str(result[1] or "")
+
+    def set_aisc360_16_preference(self, item: int, value: float) -> None:
+        if _return_code(self.model.DesignSteel.AISC360_16.SetPreference(int(item), float(value))) != 0:
+            raise SapError(f"DesignSteel.AISC360_16.SetPreference failed (item {item}).")
+
+    def run_only_case(self, case: str) -> None:
+        """Mark only `case` to be run by the next analysis."""
+
+        if _return_code(self.model.Analyze.SetRunCaseFlag("", False, True)) != 0:
+            raise SapError("Could not clear the run flags of the load cases.")
+
+        if _return_code(self.model.Analyze.SetRunCaseFlag(case, True, False)) != 0:
+            raise SapError(f"Could not set the run flag of the load case '{case}'.")
+
+    def modal_participation(self, case: str) -> list[tuple[float, float, float]]:
+        """(period, Ux, Uy) of every mode of `case`, ordered by mode number.
+        The case must be selected for output (`select_case_for_output`)."""
+
+        result = self.model.Results.ModalParticipatingMassRatios(0, *([None] * 16))
+
+        # (ret, NumberResults, LoadCase, StepType, StepNum, Period, Ux, Uy, Uz,
+        #  SumUx, SumUy, SumUz, Rx, Ry, Rz, SumRx, SumRy, SumRz)
+        if not isinstance(result, tuple) or len(result) != 18:
+            raise SapError(f"Unexpected result of Results.ModalParticipatingMassRatios: {result!r}")
+
+        if result[0] != 0:
+            raise SapError("Results.ModalParticipatingMassRatios failed.")
+
+        count = int(result[1])
+        cases, numbers, periods, ux, uy = (
+            list(result[i] or [])[:count] for i in (2, 4, 5, 6, 7)
+        )
+
+        rows = [
+            (float(n), float(t), float(x), float(y))
+            for c, n, t, x, y in zip(cases, numbers, periods, ux, uy)
+            if str(c) == case
+        ]
+        rows.sort(key=lambda row: row[0])
+
+        return [(t, x, y) for _n, t, x, y in rows]
+
+    def auto_seismic_user_coefficient(self, pattern: str):
+        """(Dir, Ecc, UserZ, TopZ, BottomZ, C, K) of a user coefficient seismic
+        pattern, or None when the pattern is not of that kind."""
+
+        result = self.model.LoadPatterns.AutoSeismic.GetUserCoefficient(
+            pattern, 0, 0.0, False, 0.0, 0.0, 0.0, 0.0
+        )
+
+        # (ret, Dir, Ecc, UserZ, TopZ, BottomZ, C, K)
+        if not isinstance(result, tuple) or len(result) != 8:
+            raise SapError(f"Unexpected result of AutoSeismic.GetUserCoefficient: {result!r}")
+
+        if result[0] != 0:
+            return None
+
+        return tuple(result[1:])
+
+    def set_user_seismic_coefficient(self, pattern: str, axis: str, c: float, k: float) -> None:
+        """C and K of a seismic pattern. The direction, eccentricity and height
+        range of the pattern are kept; a pattern that is not of the user
+        coefficient kind becomes one (direction `axis`, "X" or "Y")."""
+
+        current = self.auto_seismic_user_coefficient(pattern)
+
+        if current is None:
+            logger.warning("Seismic: pattern '%s' was not a user coefficient pattern, it is set to one", pattern)
+            direction, eccentricity, user_z, top_z, bottom_z = (1 if axis == "X" else 2), 0.05, False, 0.0, 0.0
+        else:
+            direction, eccentricity, user_z, top_z, bottom_z = current[:5]
+
+        ret = self.model.LoadPatterns.AutoSeismic.SetUserCoefficient(
+            pattern, int(direction), float(eccentricity), bool(user_z),
+            float(top_z), float(bottom_z), float(c), float(k),
+        )
+
+        if _return_code(ret) != 0:
+            raise SapError(f"AutoSeismic.SetUserCoefficient failed for pattern '{pattern}'.")
+    

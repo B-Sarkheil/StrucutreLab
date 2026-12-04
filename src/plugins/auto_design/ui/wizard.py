@@ -330,11 +330,12 @@ class AutoDesignWizard(QStackedWidget):
         if seismic is not None:
             logger.info(
                 "Step 4.2 - Seismic base shear (ASCE7): mass source pattern=%s, "
-                "X pattern=%s, Y pattern=%s, modal mass ratio=%.4g, Rx=%.4g, Ry=%.4g, "
+                "X pattern=%s, Y pattern=%s, mass source=%s, modal mass ratio=%.4g, Rx=%.4g, Ry=%.4g, "
                 "TL=%.4g, S1=%.4g, Sd1=%.4g, Sds=%.4g, Ie=%.4g",
                 seismic.massSourcePattern or "(none)",
                 seismic.seismicPatternX,
                 seismic.seismicPatternY,
+                seismic.massSourceName,
                 seismic.modalMassRatio,
                 seismic.rx,
                 seismic.ry,

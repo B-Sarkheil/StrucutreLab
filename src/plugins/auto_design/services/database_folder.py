@@ -34,6 +34,15 @@ def generation_folder(models_folder: str | Path, generation: int) -> Path:
 
     return Path(models_folder) / f"{GENERATION_PREFIX}{generation}"
 
+SEISMIC_SUFFIX = "-T"
+
+def seismic_model_path(model_path: str | Path) -> Path:
+    """The file of the seismic update next to a member file: `Gen-i-j.sdb` -> `Gen-i-j-T.sdb`.
+    Its existence means the seismic loads of that member were already updated."""
+
+    path = Path(model_path)
+    return path.with_name(f"{path.stem}{SEISMIC_SUFFIX}{path.suffix}")
+
 def check_folder_usable(
     folder: str | Path, sap_path: str | Path, first_generation_folder: str | Path = ""
 ) -> str | None:
@@ -128,17 +137,23 @@ def clear_folder(folder: str | Path) -> None:
 
 def copy_member_model(source: str | Path, member_folder: str | Path, name: str) -> Path:
     """Copy the model file `source` (.sdb) to `<member_folder>/<name>.sdb`
-    (the folder is created); returns the new file path. Only the .sdb is
-    copied: it keeps the analysis results, and the other files SAP2000
-    wrote while running are not needed to open it.
+    (the folder is created); returns the new file path. The .sdb keeps the
+    analysis results; the other files SAP2000 wrote while running are not
+    needed to open it. When the seismic file of the source exists
+    (`Gen-i-j-T.sdb`, see `seismic_model_path`) it is copied too, as
+    `<name>-T.sdb`, so the update is not repeated for this member.
     """
 
     folder = Path(member_folder)
     target = folder / f"{name}.sdb"
+    seismic_source = seismic_model_path(source)
 
     try:
         folder.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
+
+        if seismic_source.is_file():
+            shutil.copy2(seismic_source, seismic_model_path(target))
     except OSError as exc:
         raise RuntimeError(
             f"Could not copy '{source}' to '{target}': {exc}. "

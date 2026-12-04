@@ -56,6 +56,7 @@ from src.plugins.auto_design.services.database_folder import (
     check_folder_usable,
     clear_folder,
     copy_member_model,
+    seismic_model_path,
 )
 from src.plugins.auto_design.services.deflection import DeflectionSettings
 from src.plugins.auto_design.services.population import (
@@ -69,6 +70,7 @@ from src.plugins.auto_design.services.population import (
 )
 from src.plugins.auto_design.services.genetic_operators import crossover_swaps
 from src.plugins.auto_design.services.mutation import mutate_child
+from src.plugins.auto_design.services.seismic_update import update_seismic_loads
 from src.plugins.auto_design.services.section_ordering import (
     KINDS, read_section_properties, sort_strong_to_weak,
 )
@@ -281,9 +283,22 @@ def _apply_constraint_settings(ctx: GAContext) -> None:
     )
 
 
-def _evaluate(ctx: GAContext, path: Path):
-    """fitness_calculator with all the settings of the run."""
+def _evaluate(ctx: GAContext, path: Path, genes: dict[str, str]):
+    """Seismic update of the member (when it is on), then fitness_calculator
+    with all the settings of the run. `genes` is frame -> section of the member."""
 
+    constraints = ctx.constraints
+
+    if constraints is not None and constraints.updateSeismicLoads and constraints.seismic is not None:
+        if seismic_model_path(path).is_file():
+            logger.info("Seismic: member=%s, T file exists, update skipped", Path(path).stem)
+        else:
+            ctx.monitor.status(f"Updating the seismic loads of {Path(path).stem}")
+            concrete = frozenset(
+                s.name for s in ctx.sections if s.materialType.lower() == "concrete"
+            )
+            update_seismic_loads(ctx.sap, path, genes, constraints.seismic, concrete)
+    
     return fitness_calculator(
         ctx.sap,
         path,
@@ -348,7 +363,7 @@ def _make_member(
 
     ctx.monitor.status(f"Generation {generation}: evaluating member {member} of {total}")
     individual = Individual(name, path, genes)
-    individual.fitness = _evaluate(ctx, path)
+    individual.fitness = _evaluate(ctx, path, genes)
     _member_done(ctx)
 
     return individual
@@ -535,7 +550,7 @@ def step8_initial_population(ctx: GAContext) -> None:
         # fitness of the reference member, on its own copy (the original file is never touched)
         ctx.monitor.status(f"Generation 1: evaluating member 1 of {total}")
         ctx.sap.open_model(path)
-        reference.fitness = _evaluate(ctx, path)
+        reference.fitness = _evaluate(ctx, path, reference.genes)
         _member_done(ctx)
 
     ctx.population.append(reference)
@@ -629,7 +644,7 @@ def step8_resume_population(ctx: GAContext) -> None:
             )
 
         individual = Individual(name, path, genes)
-        individual.fitness = _evaluate(ctx, path)
+        individual.fitness = _evaluate(ctx, path, genes)
         individual.ruleViolations = _rule_violations(ctx, genes)
         _member_done(ctx)
         ctx.population.append(individual)

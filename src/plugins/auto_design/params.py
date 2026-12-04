@@ -26,6 +26,7 @@ class SeismicParams:
     massSourcePattern: str  # load pattern added to the mass source ("" = None)
     seismicPatternX: str  # seismic load pattern in the X direction
     seismicPatternY: str  # seismic load pattern in the Y direction
+    massSourceName: str  # mass source of the model that gets the pattern above (and is used by the modal analysis)
     modalMassRatio: float  # first period above this modal participation mass ratio, 0..1
     rx: float  # response modification coefficient R, X direction, > 0
     ry: float  # response modification coefficient R, Y direction, > 0

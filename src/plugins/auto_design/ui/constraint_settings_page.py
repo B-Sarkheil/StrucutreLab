@@ -103,7 +103,7 @@ class _ComboLoader(QThread):
     """Opens the reference model and reads its load combinations and load
     patterns (off the UI thread)."""
 
-    loaded = Signal(list, list)  # load combinations, load patterns
+    loaded = Signal(list, list, list)  # load combinations, load patterns, mass sources
     failed = Signal(str)
 
     def __init__(self, client: SapClient, sap_path: str, parent: QWidget | None = None):
@@ -116,12 +116,13 @@ class _ComboLoader(QThread):
             self._client.open_model(self._sap_path)
             names = self._client.load_combination_names()
             patterns = self._client.load_pattern_names()
+            sources = self._client.mass_source_names()
         except Exception as exc:
-            logger.exception("Could not read the load combinations / patterns from SAP2000")
+            logger.exception("Could not read the load combinations / patterns / mass sources from SAP2000")
             self.failed.emit(str(exc) or exc.__class__.__name__)
             return
 
-        self.loaded.emit(names, patterns)
+        self.loaded.emit(names, patterns, sources)
 
 
 class ConstraintSettingsPage(QWidget):
@@ -140,6 +141,7 @@ class ConstraintSettingsPage(QWidget):
         self._loading = False
         self._loaded = False  # the model has load combinations
         self._patterns_loaded = False  # the model has load patterns
+        self._sources_loaded = False  # the model has mass sources
 
         self.setObjectName("page")
         self.setStyleSheet(FORM_STYLE + PAGE_STYLE)
@@ -309,11 +311,14 @@ class ConstraintSettingsPage(QWidget):
         self.seismicXError = self._make_error_label()
         self.seismicYCombo = self._make_combo()
         self.seismicYError = self._make_error_label()
+        self.massSourceNameCombo = self._make_combo()
+        self.massSourceNameError = self._make_error_label()
 
         for combo, error in (
             (self.massSourceCombo, self.massSourceError),
             (self.seismicXCombo, self.seismicXError),
             (self.seismicYCombo, self.seismicYError),
+            (self.massSourceNameCombo, self.massSourceNameError),
         ):
             combo.currentIndexChanged.connect(
                 lambda *_args, label=error: label.setText("")
@@ -336,6 +341,12 @@ class ConstraintSettingsPage(QWidget):
             "Seismic load pattern in Y direction",
             self.seismicYCombo,
             self.seismicYError,
+        )
+        self._add_pattern_block(
+            area_layout,
+            "Mass Source",
+            self.massSourceNameCombo,
+            self.massSourceNameError,
         )
 
         self.seismicModalRatio = Field(
@@ -510,20 +521,26 @@ class ConstraintSettingsPage(QWidget):
 
         self._sync_controls()
 
-    def _on_loaded(self, names: list, patterns: list) -> None:
+    def _on_loaded(self, names: list, patterns: list, sources: list) -> None:
         self._fill_combo(self.combo, names, "Select a combination…")
         self._fill_combo(self.massSourceCombo, patterns, "None")
         self._fill_combo(self.seismicXCombo, patterns, "Select a load pattern…")
         self._fill_combo(self.seismicYCombo, patterns, "Select a load pattern…")
+        self._fill_combo(self.massSourceNameCombo, sources, "Select a mass source…")
+
+        # a model with one mass source needs no choice
+        if len(sources) == 1 and self.massSourceNameCombo.currentData() is None:
+            self.massSourceNameCombo.setCurrentIndex(1)
 
         self._loaded = bool(names)
         self._patterns_loaded = bool(patterns)
+        self._sources_loaded = bool(sources)
         self._set_loading(False)
 
         if names:
             self.status.setText(
-                f"{len(names)} load combinations and {len(patterns)} load patterns "
-                "found in the model."
+                f"{len(names)} load combinations, {len(patterns)} load patterns and "
+                f"{len(sources)} mass sources found in the model."
             )
         else:
             self.status.setText("")
@@ -533,10 +550,11 @@ class ConstraintSettingsPage(QWidget):
     def _on_failed(self, error: str) -> None:
         self._loaded = False
         self._patterns_loaded = False
+        self._sources_loaded = False
         self._set_loading(False)
         self.status.setText("")
         self.message.setText(
-            f"Could not read the load combinations / patterns from SAP2000: {error}"
+            f"Could not read the load combinations / patterns / mass sources from SAP2000: {error}"
         )
         self.message.setVisible(True)
 
@@ -545,6 +563,7 @@ class ConstraintSettingsPage(QWidget):
         self.massSourceCombo.setEnabled(not self._loading)
         self.seismicXCombo.setEnabled(not self._loading and self._patterns_loaded)
         self.seismicYCombo.setEnabled(not self._loading and self._patterns_loaded)
+        self.massSourceNameCombo.setEnabled(not self._loading and self._sources_loaded)
         self.retry_button.setEnabled(not self._loading)
         self.back_button.setEnabled(not self._loading)
         self.next_button.setEnabled(not self._loading)
@@ -560,6 +579,7 @@ class ConstraintSettingsPage(QWidget):
         mass = self.massSourceCombo.currentData()
         pattern_x = self.seismicXCombo.currentData()
         pattern_y = self.seismicYCombo.currentData()
+        source = self.massSourceNameCombo.currentData()
 
         missing = (
             "Choose the load pattern."
@@ -578,6 +598,13 @@ class ConstraintSettingsPage(QWidget):
         if same:
             self.seismicYError.setText("X and Y must use different load patterns.")
 
+        if source is None:
+            self.massSourceNameError.setText(
+                "Choose the mass source."
+                if self._sources_loaded
+                else "The model has no mass source."
+            )
+
         ratio = parse_float(self.seismicModalRatio, maximum=1.0)
         rx = parse_float(self.seismicRx)
         ry = parse_float(self.seismicRy)
@@ -590,6 +617,7 @@ class ConstraintSettingsPage(QWidget):
         if (
             pattern_x is None
             or pattern_y is None
+            or source is None
             or same
             or None in (ratio, rx, ry, tl, s1, sd1, sds, ie)
         ):
@@ -599,6 +627,7 @@ class ConstraintSettingsPage(QWidget):
             massSourcePattern=str(mass) if mass is not None else "",
             seismicPatternX=str(pattern_x),
             seismicPatternY=str(pattern_y),
+            massSourceName=str(source),
             modalMassRatio=ratio,
             rx=rx,
             ry=ry,
