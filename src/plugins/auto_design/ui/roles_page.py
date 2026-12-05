@@ -105,6 +105,7 @@ ROLE_COLORS = {
     "horizontalBrace": "#B48CFF",
     "verticalBrace": "#FF8F6B",
     "cantilever": "#FF4FB8",
+    "custom": "#D9E24A",
 }
 
 DONE_COLOR = "#3DDC97"  # green: the blink and the "Done" button after Classify

@@ -22,9 +22,10 @@ BEAM = "beam"
 HORIZONTAL_BRACE = "horizontalBrace"
 VERTICAL_BRACE = "verticalBrace"
 CANTILEVER = "cantilever"
+CUSTOM = "custom"
 
-# display order of the roles (page combo box, counters); Cantilever is last
-ROLES = (COLUMN, BEAM, HORIZONTAL_BRACE, VERTICAL_BRACE, CANTILEVER)
+# display order of the roles (page combo box, counters); Cantilever and Custom are last
+ROLES = (COLUMN, BEAM, HORIZONTAL_BRACE, VERTICAL_BRACE, CANTILEVER, CUSTOM)
 
 ROLE_LABELS = {
     COLUMN: "Column",
@@ -32,6 +33,7 @@ ROLE_LABELS = {
     HORIZONTAL_BRACE: "Horizontal Brace",
     VERTICAL_BRACE: "Vertical Brace",
     CANTILEVER: "Cantilever",
+    CUSTOM: "Custom",
 }
 
 _FLOAT_SLACK = 1e-9  # meters; see classify_frame
@@ -43,7 +45,9 @@ ROLE_FIELDS = {
     HORIZONTAL_BRACE: "allowedForHorizontalBrace",
     VERTICAL_BRACE: "allowedForVerticalBrace",
     CANTILEVER: "allowedForBeam",  # a cantilever uses the Beam / Cantilever column
-}
+    CUSTOM: "allowedForCustom",  # a custom frame has its own column
+}    
+
 
 @dataclass
 class Individual:
@@ -172,7 +176,9 @@ def classify_frames(
     `classify_frame`; then, only among the frames that came out as BEAM,
     those with exactly one free end (`free_ends`) become CANTILEVER.
     `restrainedJoints` = joints with a translational restraint; None = the
-    restraints are not known and no cantilever is looked for."""
+    restraints are not known and no cantilever is looked for.
+    CUSTOM is never produced here: it has no geometric rule, only the user
+    can give it to a frame (Frame types page)."""
 
     roles: dict[str, str] = {}
     problems: list[str] = []

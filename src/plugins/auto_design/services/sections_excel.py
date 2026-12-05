@@ -4,7 +4,7 @@ Pure logic, no Qt. `openpyxl` is imported lazily, so the application
 starts (and the rest of the wizard works) even if it is missing.
 
 File layout: one sheet, header row `HEADERS`, one row per section,
-Yes / No in the four "Is Allowed for ..." columns.
+Yes / No in the five "Is Allowed for ..." columns.
 """
 from __future__ import annotations
 
@@ -19,9 +19,13 @@ HEADERS = (
     "Is Allowed for Beam/Cantilever",
     "Is Allowed for Horizontal Brace",
     "Is Allowed for Vertical Brace",
+    "Is Allowed for Custom",
 )
 # Header names written by older versions: still accepted on import.
 LEGACY_HEADERS = {"Is Allowed for Beam/Cantilever": "Is Allowed for Beam"}
+# Columns that may be missing in a file (files of older versions): the flags
+# of a missing column are None on import and the table is left unchanged.
+OPTIONAL_HEADERS = {"Is Allowed for Custom"}
 
 _YES = {"yes", "y", "true", "1", "x"}
 _NO = {"no", "n", "false", "0", ""}
@@ -97,6 +101,7 @@ def export_sections(path: str | Path, sections: Iterable[SectionPermission]) -> 
                 _yes_no(section.allowedForBeam),
                 _yes_no(section.allowedForHorizontalBrace),
                 _yes_no(section.allowedForVerticalBrace),
+                _yes_no(section.allowedForCustom),
             ]
         )
 
@@ -106,7 +111,7 @@ def export_sections(path: str | Path, sections: Iterable[SectionPermission]) -> 
     widest = max((len(s.name) for s in rows), default=10)
     sheet.column_dimensions["A"].width = max(18, widest + 2)
 
-    for letter in ("B", "C", "D", "E"):
+    for letter in ("B", "C", "D", "E", "F"):
         sheet.column_dimensions[letter].width = 32
 
         for cell in sheet[letter][1:]:
@@ -120,7 +125,7 @@ def export_sections(path: str | Path, sections: Iterable[SectionPermission]) -> 
             type="list", formula1='"Yes,No"', allow_blank=True
         )
         sheet.add_data_validation(validation)
-        validation.add(f"B2:E{len(rows) + 1}")
+        validation.add(f"B2:F{len(rows) + 1}")
 
     try:
         workbook.save(str(path))
@@ -138,8 +143,7 @@ def export_sections(path: str | Path, sections: Iterable[SectionPermission]) -> 
 def _cell(row, index: int):
     return row[index] if index < len(row) else None
 
-
-def _find_columns(header) -> list[int]:
+def _find_columns(header) -> list[int | None]:
     if not header:
         raise SectionsExcelError("The first sheet of the file is empty.")
 
@@ -148,7 +152,7 @@ def _find_columns(header) -> list[int]:
         for index, value in enumerate(header)
         if value is not None
     }
-    columns: list[int] = []
+    columns: list[int | None] = []
     missing: list[str] = []
 
     for title in HEADERS:
@@ -157,8 +161,10 @@ def _find_columns(header) -> list[int]:
         if key not in names:
             key = LEGACY_HEADERS.get(title, "").lower()
 
-        if key in names:
+        if key and key in names:
             columns.append(names[key])
+        elif title in OPTIONAL_HEADERS:
+            columns.append(None)
         else:
             missing.append(title)
 
@@ -169,7 +175,6 @@ def _find_columns(header) -> list[int]:
 
     return columns
 
-
 def _section_name(value) -> str:
     if isinstance(value, float) and value.is_integer():
         value = int(value)
@@ -177,7 +182,7 @@ def _section_name(value) -> str:
     return str(value).strip()
 
 
-def import_sections(path: str | Path) -> dict[str, tuple[bool, ...]]:
+def import_sections(path: str | Path) -> dict[str, tuple[bool | None, ...]]:
     """Read an .xlsx file: section name -> flags in the order of `HEADERS[1:]`
     (column, beam, horizontal brace, vertical brace).
 
@@ -192,7 +197,7 @@ def import_sections(path: str | Path) -> dict[str, tuple[bool, ...]]:
     except Exception as exc:
         raise SectionsExcelError(f"Could not open the Excel file: {exc}") from exc
 
-    result: dict[str, tuple[bool, ...]] = {}
+    result: dict[str, tuple[bool | None, ...]] = {}
     problems: list[str] = []
 
     try:
@@ -208,6 +213,10 @@ def import_sections(path: str | Path) -> dict[str, tuple[bool, ...]]:
             flags = []
 
             for index, title in zip(columns[1:], HEADERS[1:]):
+                if index is None:  # optional column missing in the file
+                    flags.append(None)
+                    continue
+
                 value = _cell(row, index)
                 flag = parse_yes_no(value)
 

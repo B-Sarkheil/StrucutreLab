@@ -3,7 +3,8 @@
 Top: four tiles about the best member (weight, mean DCR, max DCR, change
 of weight against the best member of generation 1; the tiles are the 
 `StatTile` of the run page). Below: the table, drawn as one framed group 
-per type, in the order Column, Beam, Vertical Brace, Horizontal Brace:
+per type, in the order Column, Beam, Vertical Brace, Horizontal Brace,
+Cantilever, Custom:
 
     Type | Section (one section per row) | No. (frames) | Number of types
 

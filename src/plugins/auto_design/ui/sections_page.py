@@ -2,7 +2,7 @@
 
 Connects to SAP2000, opens the reference file chosen in step 1, reads
 the frame sections defined in it and shows them in a table. Every cell
-of the four "Is Allowed for ..." columns is a Yes / No toggle
+of the five "Is Allowed for ..." columns is a Yes / No toggle
 (default No; Yes has a green tick, No a red cross). Next emits the table
 as a list of `SectionPermission`.
 
@@ -92,6 +92,7 @@ ROLES = (
     ("Beam/Cantilever", 2, "allowedForBeam"),
     ("Horizontal Brace", 3, "allowedForHorizontalBrace"),
     ("Vertical Brace", 4, "allowedForVerticalBrace"),
+    ("Custom", 5, "allowedForCustom"),
 )
 
 # Titles shown in the table header: the long "Is Allowed for ..." names
@@ -358,7 +359,7 @@ class SectionsPage(QWidget):
         title.setObjectName("pageTitle")
         subtitle = QLabel(
             "Choose which sections are allowed to be used as column, beam, "
-            "horizontal brace or vertical brace."
+            "horizontal brace, vertical brace, cantilever or custom."
         )
         subtitle.setObjectName("pageSubtitle")
         subtitle.setWordWrap(True)
@@ -928,6 +929,7 @@ class SectionsPage(QWidget):
             changes.extend(
                 (row, column, flag)
                 for (_label, column, _field), flag in zip(ROLES, flags)
+                if flag is not None
             )
 
         if matched == 0:

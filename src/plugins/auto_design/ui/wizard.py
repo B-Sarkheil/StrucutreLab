@@ -182,12 +182,13 @@ class AutoDesignWizard(QStackedWidget):
 
         logger.info(
             "Step 2 - Allowed sections: total=%d, column=%d, beam=%d, "
-            "horizontal brace=%d, vertical brace=%d",
+            "horizontal brace=%d, vertical brace=%d, custom=%d",
             len(sections),
             sum(s.allowedForColumn for s in sections),
             sum(s.allowedForBeam for s in sections),
             sum(s.allowedForHorizontalBrace for s in sections),
             sum(s.allowedForVerticalBrace for s in sections),
+            sum(s.allowedForCustom for s in sections),
         )
 
         self._show_roles()

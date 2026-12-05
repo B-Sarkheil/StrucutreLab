@@ -18,6 +18,7 @@ from src.plugins.auto_design.services.population import (
     BEAM,
     CANTILEVER,
     COLUMN,
+    CUSTOM,
     HORIZONTAL_BRACE,
     VERTICAL_BRACE,
     Individual,
@@ -25,7 +26,7 @@ from src.plugins.auto_design.services.population import (
 from dataclasses import dataclass
 
 # Order of the groups on the typing page (agreed with the user).
-TYPING_ORDER = (COLUMN, BEAM, VERTICAL_BRACE, HORIZONTAL_BRACE, CANTILEVER)
+TYPING_ORDER = (COLUMN, BEAM, VERTICAL_BRACE, HORIZONTAL_BRACE, CANTILEVER, CUSTOM)
 
 
 def best_individual(population: Sequence[Individual]) -> Individual:

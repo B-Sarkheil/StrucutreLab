@@ -69,9 +69,10 @@ class SectionPermission:
 
     name: str  # section name in the SAP2000 model
     allowedForColumn: bool = False
-    allowedForBeam: bool = False
+    allowedForBeam: bool = False  # it means allowed for beam/cantilever
     allowedForHorizontalBrace: bool = False
     allowedForVerticalBrace: bool = False
+    allowedForCustom: bool = False
     # SAP2000 Material Type of the section's material, as SAP names it
     # (Steel, Concrete, Other, ...). Filled at the start of the run
     # (step 5); not shown in the table and not part of the Excel file.
