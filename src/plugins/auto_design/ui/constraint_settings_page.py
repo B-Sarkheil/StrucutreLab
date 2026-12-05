@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
     QGridLayout,
+    QGroupBox,
     QHBoxLayout,
     QLabel,
     QProgressBar,
@@ -84,13 +85,19 @@ PAGE_STYLE = f"""
         background: {CYAN};
         border-radius: 2px;
     }}
-    QFrame#seismicArea {{
+    QGroupBox#seismicArea {{
         background: {INK_DEEP};
         border: 1px solid {RULE_HI};
         border-radius: 10px;
+        margin-top: 12px;
+        padding-top: 8px;
     }}
-    QLabel#seismicTitle {{
-        background: transparent;
+    QGroupBox#seismicArea::title {{
+        subcontrol-origin: margin;
+        subcontrol-position: top left;
+        left: 16px;
+        padding: 0 8px;
+        background: {INK_DEEP};
         color: {CYAN};
         font-family: "{FONT_TITLE}";
         font-size: 11pt;
@@ -293,17 +300,12 @@ class ConstraintSettingsPage(QWidget):
         # Seismic area (visible only while "Update Seismic Loads" is checked)
         # -------------------------------------------------------------
 
-        self.seismicArea = QFrame()
+        self.seismicArea = QGroupBox("Seismic Base Shear Calculation Based on ASCE7")
         self.seismicArea.setObjectName("seismicArea")
 
         area_layout = QVBoxLayout(self.seismicArea)
-        area_layout.setContentsMargins(20, 16, 20, 16)
+        area_layout.setContentsMargins(18, 14, 18, 8)
         area_layout.setSpacing(0)
-
-        area_title = QLabel("Seismic Base Shear Calculation Based on ASCE7")
-        area_title.setObjectName("seismicTitle")
-        area_layout.addWidget(area_title)
-        area_layout.addSpacing(12)
 
         self.massSourceCombo = self._make_combo()
         self.massSourceError = self._make_error_label()
@@ -324,57 +326,49 @@ class ConstraintSettingsPage(QWidget):
                 lambda *_args, label=error: label.setText("")
             )
 
-        self._add_pattern_block(
-            area_layout,
-            "Load pattern that must be add in mass source (if any)",
-            self.massSourceCombo,
-            self.massSourceError,
-        )
-        self._add_pattern_block(
-            area_layout,
-            "Seismic load pattern in X direction",
-            self.seismicXCombo,
-            self.seismicXError,
-        )
-        self._add_pattern_block(
-            area_layout,
-            "Seismic load pattern in Y direction",
-            self.seismicYCombo,
-            self.seismicYError,
-        )
-        self._add_pattern_block(
-            area_layout,
-            "Mass Source",
-            self.massSourceNameCombo,
-            self.massSourceNameError,
-        )
-
+        # Field captions are the symbols; the placeholders give the ASCE 7 names.
         self.seismicModalRatio = Field(
-            "Use the first period higher than this modal participation mass ratio",
-            "Number from 0 to 1",
+            "Modal participation mass ratio",
+            "First period above this ratio (0 to 1)",
         )
-        area_layout.addWidget(self.seismicModalRatio)
-
-        self.seismicRx = Field("Rx", "Positive number")
-        self.seismicRy = Field("Ry", "Positive number")
-        self.seismicTL = Field("TL", "Zero or positive number")
-        self.seismicS1 = Field("S1", "Zero or positive number")
-        self.seismicSd1 = Field("Sd1", "Zero or positive number")
-        self.seismicSds = Field("Sds", "Zero or positive number")
-        self.seismicIe = Field("Ie", "Positive number")
+        self.seismicRx = Field("Rx", "Response modification coefficient, R (X)")
+        self.seismicRy = Field("Ry", "Response modification coefficient, R (Y)")
+        self.seismicTL = Field("TL", "Long-period transition period, TL (s)")
+        self.seismicS1 = Field("S1", "Mapped MCER spectral acceleration, 1 s")
+        self.seismicSd1 = Field("Sd1", "Design spectral acceleration, 1 s (SD1)")
+        self.seismicSds = Field("Sds", "Design spectral acceleration, short period (SDS)")
+        self.seismicIe = Field("Ie", "Seismic importance factor, Ie")
 
         seismic_grid = QGridLayout()
-        seismic_grid.setHorizontalSpacing(24)
-        seismic_grid.setVerticalSpacing(2)
+        seismic_grid.setHorizontalSpacing(20)
+        seismic_grid.setVerticalSpacing(0)
         seismic_grid.setColumnStretch(0, 1)
         seismic_grid.setColumnStretch(1, 1)
-        seismic_grid.addWidget(self.seismicRx, 0, 0)
-        seismic_grid.addWidget(self.seismicRy, 0, 1)
-        seismic_grid.addWidget(self.seismicTL, 1, 0)
-        seismic_grid.addWidget(self.seismicS1, 1, 1)
-        seismic_grid.addWidget(self.seismicSd1, 2, 0)
-        seismic_grid.addWidget(self.seismicSds, 2, 1)
-        seismic_grid.addWidget(self.seismicIe, 3, 0)
+
+        # row 0-1: load patterns / mass source (two per row)
+        seismic_grid.addWidget(
+            self._pattern_block("Seismic load pattern in X direction",
+                                self.seismicXCombo, self.seismicXError), 0, 0)
+        seismic_grid.addWidget(
+            self._pattern_block("Seismic load pattern in Y direction",
+                                self.seismicYCombo, self.seismicYError), 0, 1)
+        seismic_grid.addWidget(
+            self._pattern_block("Mass source",
+                                self.massSourceNameCombo, self.massSourceNameError), 1, 0)
+        seismic_grid.addWidget(
+            self._pattern_block("Load pattern to add to mass source (if any)",
+                                self.massSourceCombo, self.massSourceError), 1, 1)
+
+        # row 2-5: related parameters side by side
+        seismic_grid.addWidget(self.seismicRx, 2, 0)
+        seismic_grid.addWidget(self.seismicRy, 2, 1)
+        seismic_grid.addWidget(self.seismicSds, 3, 0)
+        seismic_grid.addWidget(self.seismicSd1, 3, 1)
+        seismic_grid.addWidget(self.seismicS1, 4, 0)
+        seismic_grid.addWidget(self.seismicTL, 4, 1)
+        seismic_grid.addWidget(self.seismicIe, 5, 0)
+        seismic_grid.addWidget(self.seismicModalRatio, 5, 1)
+
         area_layout.addLayout(seismic_grid)
 
         self.seismicArea.setVisible(False)
@@ -453,18 +447,24 @@ class ConstraintSettingsPage(QWidget):
         return label
 
     @staticmethod
-    def _add_pattern_block(
-        parent_layout: QVBoxLayout, caption: str, combo: QComboBox, error: QLabel
-    ) -> None:
+    def _pattern_block(caption: str, combo: QComboBox, error: QLabel) -> QWidget:
+        """Caption + combo box + error line as one widget, for grid placement."""
+
+        block = QWidget()
+        block_layout = QVBoxLayout(block)
+        block_layout.setContentsMargins(0, 0, 0, 0)
+        block_layout.setSpacing(0)
+
         label = QLabel(caption)
         label.setObjectName("fieldLabel")
         label.setWordWrap(True)
 
-        parent_layout.addWidget(label)
-        parent_layout.addSpacing(4)
-        parent_layout.addWidget(combo)
-        parent_layout.addWidget(error)
-        parent_layout.addSpacing(2)
+        block_layout.addWidget(label)
+        block_layout.addSpacing(4)
+        block_layout.addWidget(combo)
+        block_layout.addWidget(error)
+
+        return block
 
     @staticmethod
     def _fill_combo(combo: QComboBox, names: list, first_text: str) -> None:

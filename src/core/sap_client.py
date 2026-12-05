@@ -248,6 +248,23 @@ class SapClient:
 
         return [str(name) for name in list(names or [])[: int(count)]]
 
+    def load_combination_names(self) -> list[str]:
+        """Names of all load combinations defined in the open model
+        (`RespCombo.GetNameList`), in the order SAP2000 gives them."""
+
+        result = self.model.RespCombo.GetNameList(0, None)
+
+        # pythonnet returns (ret, NumberNames, MyName) for ref parameters.
+        if not isinstance(result, tuple) or len(result) < 3:
+            raise SapError(f"Unexpected result of RespCombo.GetNameList: {result!r}")
+
+        ret, count, names = result[0], result[1], result[2]
+
+        if ret != 0:
+            raise SapError("RespCombo.GetNameList failed.")
+
+        return [str(name) for name in list(names or [])[: int(count)]]
+
     def mass_source_names(self) -> list[str]:
         """Names of all mass sources defined in the open model
         (`SourceMass.GetNameList`), in the order SAP2000 gives them."""
@@ -262,24 +279,6 @@ class SapClient:
 
         if ret != 0:
             raise SapError("SourceMass.GetNameList failed.")
-
-        return [str(name) for name in list(names or [])[: int(count)]]
-
-
-    def load_pattern_names(self) -> list[str]:
-        """Names of all load patterns defined in the open model
-        (`LoadPatterns.GetNameList`), in the order SAP2000 gives them."""
-
-        result = self.model.LoadPatterns.GetNameList(0, None)
-
-        # pythonnet returns (ret, NumberNames, MyName) for ref parameters.
-        if not isinstance(result, tuple) or len(result) < 3:
-            raise SapError(f"Unexpected result of LoadPatterns.GetNameList: {result!r}")
-
-        ret, count, names = result[0], result[1], result[2]
-
-        if ret != 0:
-            raise SapError("LoadPatterns.GetNameList failed.")
 
         return [str(name) for name in list(names or [])[: int(count)]]
 
