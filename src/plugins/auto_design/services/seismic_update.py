@@ -203,15 +203,26 @@ def _update_seismic_loads(
     _no_stiffness_reduction(sap)
     sap.save_model_as(t_path)
 
-    if MODAL_CASE not in sap.modal_case_names():
-        raise SapError(f"The model has no modal load case named '{MODAL_CASE}'.")
+    available_cases = sap.modal_case_names()
 
-    sap.run_only_case(MODAL_CASE)
+    modal_case = next(
+        (name for name in available_cases
+        if name.casefold() == MODAL_CASE.casefold()),
+        None,
+    )
+
+    if modal_case is None:
+        raise SapError(
+            f"The model has no modal load case named '{MODAL_CASE}'. "
+            f"Available modal cases: {available_cases}"
+        )
+
+    sap.run_only_case(modal_case)
     sap.run_analysis()
     sap.deselect_all_for_output()
-    sap.select_case_for_output(MODAL_CASE)
+    sap.select_case_for_output(modal_case)
 
-    rows = sap.modal_participation(MODAL_CASE)
+    rows = sap.modal_participation(modal_case)
     tx = first_period_above(rows, seismic.modalMassRatio, "X")
     ty = first_period_above(rows, seismic.modalMassRatio, "Y")
 

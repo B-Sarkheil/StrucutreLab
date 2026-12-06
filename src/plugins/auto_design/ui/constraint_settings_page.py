@@ -54,7 +54,7 @@ from src.plugins.auto_design.ui.fields import (
     parse_float,
     parse_int,
 )
-from src.ui.theme import CYAN, DANGER, FONT_TITLE, INK_DEEP, INK_HI, PAPER, RULE_HI, STEEL
+from src.ui.theme import CYAN, DANGER, FONT_TITLE, INK_DEEP, INK_HI, INK_RAISED, PAPER, RULE_HI, STEEL
 from src.ui.widgets import arrow_icon
 
 logger = logging.getLogger(__name__)
@@ -62,6 +62,9 @@ logger = logging.getLogger(__name__)
 DEFAULT_DEFLECTION_DIVISOR = "300"
 
 PAGE_STYLE = f"""
+    QWidget#deflectionComboBlock {{
+        background: {INK_RAISED};
+    }}
     QLabel#statusText {{
         background: transparent;
         color: {STEEL};
@@ -92,16 +95,8 @@ PAGE_STYLE = f"""
         margin-top: 12px;
         padding-top: 8px;
     }}
-    QGroupBox#seismicArea::title {{
-        subcontrol-origin: margin;
-        subcontrol-position: top left;
-        left: 16px;
-        padding: 0 8px;
+    QWidget#seismicPatternBlock {{
         background: {INK_DEEP};
-        color: {CYAN};
-        font-family: "{FONT_TITLE}";
-        font-size: 11pt;
-        font-weight: 600;
     }}
 """
 
@@ -252,7 +247,13 @@ class ConstraintSettingsPage(QWidget):
         card_layout.addLayout(grid)
         card_layout.addSpacing(8)
 
-        # Deflection combination (combo box + Reload when the reading failed)
+        # Deflection combination: keep this block within the first grid column.
+        combo_block = QWidget()
+        combo_block.setObjectName("deflectionComboBlock")
+        combo_block_layout = QVBoxLayout(combo_block)
+        combo_block_layout.setContentsMargins(0, 0, 0, 0)
+        combo_block_layout.setSpacing(4)
+
         combo_label = QLabel("Deflection Combination")
         combo_label.setObjectName("fieldLabel")
 
@@ -273,16 +274,16 @@ class ConstraintSettingsPage(QWidget):
         combo_row.addWidget(self.combo, 1)
         combo_row.addWidget(self.retry_button)
 
-        card_layout.addWidget(combo_label)
-        card_layout.addSpacing(4)
-        card_layout.addLayout(combo_row)
-        card_layout.addWidget(self.combo_error)
-        card_layout.addSpacing(16)
+        combo_block_layout.addWidget(combo_label)
+        combo_block_layout.addLayout(combo_row)
+        combo_block_layout.addWidget(self.combo_error)
 
+        grid.addWidget(combo_block, 2, 0)
+        card_layout.addSpacing(16)
         # Column width / height rule (above the seismic option, so the seismic
         # area always has room below the last check box)
         self.columnWidthRule = FancyCheckBox("Always select columns with higher width/height against beams")
-        self.columnWidthRule.setChecked(True)
+        self.columnWidthRule.setChecked(False)
         self.columnWidthRule.setToolTip(
             "Column flange width (or depth, for beams that meet the web) must be at least the "
             "flange width of the connected beams. Beam options wider than every allowed "
@@ -451,6 +452,7 @@ class ConstraintSettingsPage(QWidget):
         """Caption + combo box + error line as one widget, for grid placement."""
 
         block = QWidget()
+        block.setObjectName("seismicPatternBlock")
         block_layout = QVBoxLayout(block)
         block_layout.setContentsMargins(0, 0, 0, 0)
         block_layout.setSpacing(0)

@@ -30,7 +30,9 @@ import logging
 import re
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QThread, Signal
+from PySide6.QtCore import (
+    QEvent, QPointF, QRectF, QSize, Qt, QThread, QVariantAnimation, Signal
+)
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -227,6 +229,48 @@ class _SectionsLoader(QThread):
             return
 
         self.loaded.emit(client, names)
+
+
+class _FlashFrame(QFrame):
+    """Table card with the same two-pulse green confirmation as other pages."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._level = 0.0
+
+        self._animation = QVariantAnimation(self)
+        self._animation.setDuration(1100)
+        self._animation.setStartValue(0.0)
+        self._animation.setKeyValueAt(0.18, 1.0)
+        self._animation.setKeyValueAt(0.42, 0.15)
+        self._animation.setKeyValueAt(0.62, 1.0)
+        self._animation.setEndValue(0.0)
+        self._animation.valueChanged.connect(self._set_level)
+
+    def flash(self) -> None:
+        self._animation.stop()
+        self._animation.start()
+
+    def _set_level(self, value) -> None:
+        self._level = float(value)
+        self.update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self._level <= 0.001:
+            return
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        fill = QColor(YES_COLOR)
+        fill.setAlphaF(0.16 * self._level)
+        edge = QColor(YES_COLOR)
+        edge.setAlphaF(self._level)
+
+        painter.setBrush(fill)
+        painter.setPen(QPen(edge, 2.0))
+        painter.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 12, 12)
 
 
 class _ToggleTable(QTableWidget):
@@ -442,9 +486,9 @@ class SectionsPage(QWidget):
         layout.addSpacing(10)
 
         # Table
-        card = QFrame()
-        card.setObjectName("tableCard")
-        card_layout = QVBoxLayout(card)
+        self.card = _FlashFrame()
+        self.card.setObjectName("tableCard")
+        card_layout = QVBoxLayout(self.card)
         card_layout.setContentsMargins(6, 6, 6, 6)
 
         self.table = _ToggleTable(0, len(HEADERS))
@@ -487,7 +531,7 @@ class SectionsPage(QWidget):
         self.table.toggle_requested.connect(self._toggle)
 
         card_layout.addWidget(self.table)
-        layout.addWidget(card, 1)
+        layout.addWidget(self.card, 1)
         layout.addSpacing(8)
 
         # Live counters
@@ -939,6 +983,7 @@ class SectionsPage(QWidget):
             return
 
         changed = self._apply_changes(changes)
+        self.card.flash()
 
         text = (
             f"Imported {Path(path).name}: {matched} sections matched, "
