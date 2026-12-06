@@ -39,7 +39,7 @@ git push origin main
 ######################################################
 
 
-### edit wrnog dexcription for a pushed commit #######
+### edit wrnog description for a pushed commit #######
 git commit --amend -m "Correct commit message"
 git push --force-with-lease
 ######################################################
