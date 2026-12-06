@@ -1349,8 +1349,13 @@ class CancelButton(QPushButton):
     def __init__(self, text: str, parent: QWidget | None = None):
         super().__init__(text, parent)
 
-        self._normal = cancel_icon(22)
+        # Qt draws the Active mode of an icon when the button has keyboard
+        # focus (for example after the Pause button was disabled and the
+        # focus moved here), so the Active mode must stay red too. The white
+        # X is shown only by enterEvent, through `_hover`.
+        self._normal = cancel_icon(22, hover_color=DANGER)
         self._hover = cancel_icon(22, color="#FFFFFF")
+        
         self.setIcon(self._normal)
         self.setIconSize(QSize(22, 22))
 
