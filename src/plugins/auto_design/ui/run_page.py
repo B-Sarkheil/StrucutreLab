@@ -1355,7 +1355,7 @@ class CancelButton(QPushButton):
         # X is shown only by enterEvent, through `_hover`.
         self._normal = cancel_icon(22, hover_color=DANGER)
         self._hover = cancel_icon(22, color="#FFFFFF")
-        
+
         self.setIcon(self._normal)
         self.setIconSize(QSize(22, 22))
 
@@ -1673,12 +1673,14 @@ class RunPage(QWidget):
 
         self.pause_button = PauseButton()
         self.pause_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.pause_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.pause_button.setMinimumSize(150, 42)
         self.pause_button.clicked.connect(self._on_pause_clicked)
 
         self.cancel_button = CancelButton("  Cancel")
         self.cancel_button.setObjectName("cancelButton")
         self.cancel_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.cancel_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.cancel_button.setMinimumSize(150, 42)
         self.cancel_button.clicked.connect(self._on_cancel_clicked)
 

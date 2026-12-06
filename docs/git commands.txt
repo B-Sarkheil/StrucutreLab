@@ -3,7 +3,7 @@ cd "D:\Behnam\StrucutreLab"
 
 
 git add .
-git commit -m "Cancel button icon focus bug fix"
+git commit -m "README updated"
 git push origin main
 
 
