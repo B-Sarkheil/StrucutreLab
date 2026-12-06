@@ -3,7 +3,7 @@ cd "D:\Behnam\StrucutreLab"
 
 
 git add .
-git commit -m "Pause added in ga_run"
+git commit -m "Upgrade directed mutation by selecting gens with not optimized r_gov"
 git push origin main
 
 
