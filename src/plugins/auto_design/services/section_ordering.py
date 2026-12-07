@@ -29,14 +29,22 @@ from src.plugins.auto_design.services.section_materials import SECTION_TABLE
 
 logger = logging.getLogger(__name__)
 
-STRESS = "stress"
-MINOR = "minor"
+STRESS = "major bending"
+MINOR = "minor bending"
 AXIAL = "axial"
 DEFLECTION = "deflection"
-KINDS = (STRESS, MINOR, AXIAL, DEFLECTION)
+NOT_FOUND = "not found"
+
+KINDS = (STRESS, MINOR, AXIAL, DEFLECTION, NOT_FOUND)
 
 # kind -> field of the section table used to sort
-ORDER_FIELD = {STRESS: "Z33", MINOR: "Z22", AXIAL: "Area", DEFLECTION: "I33"}
+ORDER_FIELD = {
+    STRESS: "Z33",
+    MINOR: "Z22",
+    AXIAL: "Area",
+    DEFLECTION: "I33",
+    NOT_FOUND: "Z33",
+}
 
 
 def read_section_properties(client: SapClient) -> dict[str, dict[str, float]]:

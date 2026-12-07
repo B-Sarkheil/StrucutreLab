@@ -132,7 +132,6 @@ class SapClient:
                 f"v{SUPPORTED_VERSION} is supported."
             )
 
-
     def is_alive(self) -> bool:
         """True when SAP2000 still answers (False when it was closed)."""
 
@@ -168,7 +167,6 @@ class SapClient:
         logger.info("SAP2000: reconnected, started new instance=%s", started_new)
 
         self._check_version()
-
 
     def current_model_path(self) -> str:
         """Full path of the model open in SAP2000 right now ("" when none
@@ -213,7 +211,6 @@ class SapClient:
 
         if ret != 0:
             raise SapError("Could not set SAP2000 units to kgf_m_C.")
-
 
     def frame_section_names(self) -> list[str]:
         """Names of all frame sections defined in the open model."""
@@ -282,7 +279,6 @@ class SapClient:
 
         return [str(name) for name in list(names or [])[: int(count)]]
 
-
     def unlock_model(self) -> None:
         """Unlock the model so that it can be edited (as in the MATLAB code)."""
 
@@ -347,6 +343,8 @@ class SapClient:
         return self.model.DesignConcrete.StartDesign() == 0
 
         # -----------------------------------------------------------------
+    
+    # -----------------------------------------------------------------
     # Output selection and frame forces (beam deflection constraint)
     # -----------------------------------------------------------------
 
@@ -484,7 +482,6 @@ class SapClient:
             raise SapError("DatabaseTables.GetAvailableTables failed.")
 
         return [str(key) for key in list(keys or [])[:count]]
-
 
     def design_steel_detail_values(
         self, group: str, table: int, field: str

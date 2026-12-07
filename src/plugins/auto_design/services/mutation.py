@@ -56,6 +56,7 @@ from src.plugins.auto_design.services.section_ordering import (
     AXIAL,
     DEFLECTION,
     MINOR,
+    NOT_FOUND,
     STRESS,
     step_section,
 )
@@ -91,8 +92,9 @@ def weaker_steps(r_gov: float) -> int:
 def stress_order_kind(fitness: Fitness, frame: str) -> str:
     """Order kind used when the STRESS ratio of `frame` governs: the largest of
     MMajRatio (STRESS, Z33), MMinRatio (MINOR, Z22) and PRatio (AXIAL, Area).
-    On a tie the first of that list wins. STRESS (Z33) when the frame has none
-    of the three."""
+    If all three stress ratios are unavailable, return NOT_FOUND.
+    NOT_FOUND still uses Z33 for section ordering.
+    """
 
     candidates = (
         (fitness.majorRatios.get(frame), STRESS),
@@ -109,7 +111,7 @@ def stress_order_kind(fitness: Fitness, frame: str) -> str:
         if best is None or value > best[0]:
             best = (value, kind)
 
-    return best[1] if best is not None else STRESS
+    return best[1] if best is not None else NOT_FOUND
 
 
 def unit_governing(

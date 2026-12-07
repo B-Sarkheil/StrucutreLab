@@ -152,6 +152,7 @@ def _no_stiffness_reduction(sap: SapClient) -> None:
             code, STIFFNESS_REDUCTION_ITEM,
         )
         _stiffness_logged = True
+
 def update_seismic_loads(
     sap: SapClient,
     member_path: str | Path,
@@ -174,7 +175,6 @@ def update_seismic_loads(
         except Exception:
             logger.warning("Seismic: could not remove the unfinished file %s", t_path, exc_info=True)
         raise
-
 
 def _update_seismic_loads(
     sap: SapClient,
