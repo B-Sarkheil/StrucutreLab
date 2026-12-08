@@ -306,6 +306,9 @@ Applied to **each child** right after the crossover, on UNITS (all frames of a u
   | `minor` | stress governs and `MMinRatio` is the largest | `Z22` |
   | `axial` | stress governs and `PRatio` is the largest | `Area` |
   | `deflection` | beam deflection governs | `I33` |
+  | `not found` | all three stress ratios (`MMajRatio`, `MMinRatio`, `PRatio`) are unavailable | `Z33` |
+
+  `not found` is a reporting value, not a new ordering criterion: it preserves the previous `Z33` fallback. If only some stress ratios are unavailable, the largest available ratio determines the kind as before.
 
   `step_section(ordered, current, weaker_steps)` moves along the list and stops at its ends.
 * **Directed mutation, priority selection:** the quota is `round(n_units * directedMutationPercent / 100)` counted on ALL units. The units that can be chosen are the **candidates**: those for which `plan_directed_move` gives a move (`weaker_steps(r_gov) != 0`, i.e. `r_gov < 0.5` or `> 1.0`), with a ratio and with the current section in the order list. When there are no more candidates than the quota ALL are chosen; otherwise `quota` of them at random (new choice for every child). A non-candidate is NEVER chosen by the directed mutation (it stays available to the random mutation). **One place for the rule:** `plan_directed_move` returns a `DirectedMove` (ratio, order kind, steps, new section) or `None`; both the candidate choice and the change use it and the step table is only in `weaker_steps`; never copy the condition elsewhere. `r_gov` = largest governing ratio of the unit's frames = `max(stress / DCR goal, deflection)`. The kind of the larger one at the worst frame decides the order: deflection -> `I33`; stress -> `stress_order_kind` = the largest of `MMajRatio` (Z33), `MMinRatio` (Z22), `PRatio` (Area) at the governing combination of that frame. Ties: stress over deflection; among the three Z33, then Z22, then Area.
