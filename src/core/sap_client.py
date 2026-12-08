@@ -585,6 +585,113 @@ class SapClient:
             for frame, text in zip(list(frames or [])[:count], list(texts or [])[:count])
         ]
 
+    def steel_summary(self, group: str) -> list[tuple[str, float, str, float, str, str]]:
+        """(frame, ratio, ratio type, location, combination, error message) rows of
+        the steel design summary (DesignSteel.GetSummaryResults, item type Group).
+        A frame may have several rows.
+
+        A non-zero return code (for example no steel frame in the model) gives an
+        empty list and one warning in the log."""
+
+        result = self.model.DesignSteel.GetSummaryResults(
+            group, 0, *([None] * 7), self.api.eItemType.Group
+        )
+
+        # pythonnet returns (ret, NumberItems, 7 arrays): 0 = FrameName, 1 = Ratio,
+        # 2 = RatioType, 3 = Location, 4 = ComboName, 5 = ErrorSummary, 6 = WarningSummary.
+        if not isinstance(result, tuple) or len(result) != 9:
+            raise SapError(f"Unexpected result of DesignSteel.GetSummaryResults: {result!r}")
+
+        ret, count = result[0], int(result[1])
+
+        if ret != 0:
+            logger.warning(
+                "Design: DesignSteel.GetSummaryResults returned the error code %s, "
+                "nothing of this kind is used", ret,
+            )
+            return []
+
+        frames, ratios, types, locations, combos, errors = (
+            list(result[index] or [])[:count] for index in range(2, 8)
+        )
+
+        return [
+            (
+                str(frame), float(ratio), str(ratio_type), float(location),
+                str(combo), "" if error is None else str(error),
+            )
+            for frame, ratio, ratio_type, location, combo, error
+            in zip(frames, ratios, types, locations, combos, errors)
+        ]
+
+    # -----------------------------------------------------------------
+    # Concrete design summary results
+    # -----------------------------------------------------------------
+
+    def concrete_column_summary(self, group: str) -> list[tuple[str, float, str]]:
+        """(frame, PMMRatio, error message) rows of the concrete column design
+        summary (DesignConcrete.GetSummaryResultsColumn, item type Group).
+
+        A non-zero return code (for example no concrete column in the model)
+        gives an empty list and one warning in the log."""
+
+        result = self.model.DesignConcrete.GetSummaryResultsColumn(
+            group, 0, *([None] * 12), self.api.eItemType.Group
+        )
+
+        # pythonnet returns (ret, NumberItems, 12 arrays); the arrays used are
+        # 0 = FrameName, 5 = PMMRatio, 10 = ErrMsg.
+        if not isinstance(result, tuple) or len(result) != 14:
+            raise SapError(f"Unexpected result of DesignConcrete.GetSummaryResultsColumn: {result!r}")
+
+        ret, count = result[0], int(result[1])
+
+        if ret != 0:
+            logger.warning(
+                "Design: DesignConcrete.GetSummaryResultsColumn returned the error code %s, "
+                "nothing of this kind is used", ret,
+            )
+            return []
+
+        frames, ratios, errors = (list(result[index] or [])[:count] for index in (2, 7, 12))
+
+        return [
+            (str(frame), float(ratio), "" if error is None else str(error))
+            for frame, ratio, error in zip(frames, ratios, errors)
+        ]
+
+    def concrete_beam_summary(self, group: str) -> list[tuple[str, str]]:
+        """(frame, error message) rows of the concrete beam design summary
+        (DesignConcrete.GetSummaryResultsBeam, item type Group). SAP2000 gives
+        no ratio for concrete beams, only the message.
+
+        A non-zero return code gives an empty list and one warning in the log."""
+
+        result = self.model.DesignConcrete.GetSummaryResultsBeam(
+            group, 0, *([None] * 14), self.api.eItemType.Group
+        )
+
+        # pythonnet returns (ret, NumberItems, 14 arrays); the arrays used are
+        # 0 = FrameName, 12 = ErrMsg.
+        if not isinstance(result, tuple) or len(result) != 16:
+            raise SapError(f"Unexpected result of DesignConcrete.GetSummaryResultsBeam: {result!r}")
+
+        ret, count = result[0], int(result[1])
+
+        if ret != 0:
+            logger.warning(
+                "Design: DesignConcrete.GetSummaryResultsBeam returned the error code %s, "
+                "nothing of this kind is used", ret,
+            )
+            return []
+
+        frames, errors = (list(result[index] or [])[:count] for index in (2, 14))
+
+        return [
+            (str(frame), "" if error is None else str(error))
+            for frame, error in zip(frames, errors)
+        ]
+
     # -----------------------------------------------------------------
     # Seismic update
     # -----------------------------------------------------------------

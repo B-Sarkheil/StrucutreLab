@@ -7,9 +7,9 @@ concrete design have run:
   Type`, column `TotalWeight`, summed (there is no API call for it),
 * the governing stress ratio of every frame, from the design API with the
   group "ALL" (so the name of the design code never matters):
-    - steel frames:     DesignSteel.GetSummaryResults  (Ratio),
-    - concrete columns: DesignConcrete.GetSummaryResultsColumn  (PMMRatio),
-    - concrete beams:   DesignConcrete.GetSummaryResultsBeam  (no ratio:
+    - steel frames:     SapClient.steel_summary  (Ratio),
+    - concrete columns: SapClient.concrete_column_summary  (PMMRatio),
+    - concrete beams:   SapClient.concrete_beam_summary  (no ratio:
       only an error message, so a failed beam gets a fixed ratio).
 
 Every reader of an ELEMENT constraint returns `frame -> ratio` (demand /
@@ -56,30 +56,9 @@ def _keep_max(result: dict[str, float], frame: str, ratio: float) -> None:
         result[frame] = ratio
 
 
-def _unpack(result: object, parts: int, call: str) -> tuple[int, list[list]] | None:
-    """Split the tuple pythonnet returns for a Get...Summary call.
-
-    The tuple is (ret, NumberItems, array1, array2, ...). Returns the arrays
-    cut to NumberItems, or None when SAP2000 returns an error code (for
-    example no frame of that kind in the model).
-    """
-
-    if not isinstance(result, tuple) or len(result) != parts + 2:
-        raise SapError(f"Unexpected result of {call}: {result!r}")
-
-    ret, count = result[0], int(result[1])
-
-    if ret != 0:
-        logger.warning("Design: %s returned the error code %s, nothing of this kind is used", call, ret)
-        return None
-
-    return count, [list(array or [])[:count] for array in result[2:]]
-
-
 # ---------------------------------------------------------------------
 # Weight
 # ---------------------------------------------------------------------
-
 
 def read_total_weight(client: SapClient) -> float:
     """Sum of the `TotalWeight` column of `Material List 1 - By Object Type`
@@ -110,91 +89,63 @@ def read_total_weight(client: SapClient) -> float:
 # Stress ratios (element constraint)
 # ---------------------------------------------------------------------
 
-
 def read_steel_ratios(client: SapClient) -> dict[str, float]:
     """Frame -> governing Ratio of the steel frames."""
 
-    group = client.api.eItemType.Group
-    raw = client.model.DesignSteel.GetSummaryResults(
-        ALL_GROUP, 0, None, None, None, None, None, None, None, group
-    )
-    data = _unpack(raw, 7, "DesignSteel.GetSummaryResults")
+    rows = client.steel_summary(ALL_GROUP)
 
-    if data is None or data[0] == 0:
+    if not rows:
         return {}
-
-    _count, (frames, ratios, ratio_types, _locations, combos, errors, _warnings) = data
 
     result: dict[str, float] = {}
     worst = (float("-inf"), "", "", "")
 
-    for frame, ratio, ratio_type, combo, error in zip(frames, ratios, ratio_types, combos, errors):
-        ratio = float(ratio)
-
+    for frame, ratio, ratio_type, _location, combo, error in rows:
         if _has_message(error):
             ratio = max(ratio, ERROR_RATIO)
 
-        _keep_max(result, str(frame), ratio)
+        _keep_max(result, frame, ratio)
 
         if ratio > worst[0]:
-            worst = (ratio, str(frame), str(ratio_type), str(combo))
+            worst = (ratio, frame, ratio_type, combo)
 
     logger.info("Design: steel frames=%d, worst ratio=%.3f (frame=%s, type=%s, combo=%s)", len(result), *worst)
 
     return result
 
-
 def read_concrete_column_ratios(client: SapClient) -> dict[str, float]:
     """Frame -> governing PMMRatio of the concrete columns."""
 
-    group = client.api.eItemType.Group
-    raw = client.model.DesignConcrete.GetSummaryResultsColumn(
-        ALL_GROUP, 0, None, None, None, None, None, None, None, None, None, None, None, None, group
-    )
-    data = _unpack(raw, 12, "DesignConcrete.GetSummaryResultsColumn")
+    rows = client.concrete_column_summary(ALL_GROUP)
 
-    if data is None or data[0] == 0:
+    if not rows:
         return {}
-
-    _count, arrays = data
-    frames, pmm_ratios, errors = arrays[0], arrays[5], arrays[10]
 
     result: dict[str, float] = {}
 
-    for frame, ratio, error in zip(frames, pmm_ratios, errors):
-        ratio = float(ratio)
-
+    for frame, ratio, error in rows:
         if _has_message(error):
             ratio = max(ratio, ERROR_RATIO)
 
-        _keep_max(result, str(frame), ratio)
+        _keep_max(result, frame, ratio)
 
     logger.info("Design: concrete columns=%d, worst ratio=%.3f", len(result), max(result.values(), default=0.0))
 
     return result
 
-
 def read_concrete_beam_ratios(client: SapClient) -> dict[str, float]:
     """Frame -> `ERROR_RATIO` when the concrete beam has an error message,
     else 0 (it passes). SAP2000 gives no real DCR for concrete beams."""
 
-    group = client.api.eItemType.Group
-    raw = client.model.DesignConcrete.GetSummaryResultsBeam(
-        ALL_GROUP, 0, None, None, None, None, None, None, None, None, None, None, None, None,
-        None, None, group,
-    )
-    data = _unpack(raw, 14, "DesignConcrete.GetSummaryResultsBeam")
+    rows = client.concrete_beam_summary(ALL_GROUP)
 
-    if data is None or data[0] == 0:
+    if not rows:
         return {}
-
-    _count, arrays = data
-    frames, errors = arrays[0], arrays[12]
 
     result: dict[str, float] = {}
 
-    for frame, error in zip(frames, errors):
-        _keep_max(result, str(frame), ERROR_RATIO if _has_message(error) else 0.0)
+    for frame, error in rows:
+        _keep_max(result, frame, ERROR_RATIO if _has_message(error) else 0.0)
 
     logger.info(
         "Design: concrete beams=%d, with error message=%d",
@@ -203,7 +154,6 @@ def read_concrete_beam_ratios(client: SapClient) -> dict[str, float]:
     )
 
     return result
-
 
 def read_design_ratios(client: SapClient) -> tuple[dict[str, float], frozenset[str]]:
     """(frame -> stress ratio of every designed frame, frames designed as concrete).
@@ -249,34 +199,19 @@ PMM_DETAIL_TABLE = 2
 
 _FLEXURE_WARNED: set[str] = set()
 
-
 def _read_steel_governing_points(client: SapClient) -> dict[str, tuple[str, float]]:
     """Frame -> (load combination, location) of the row with the governing
     (largest) ratio, from the same summary call that gives the DCR."""
 
-    group = client.api.eItemType.Group
-    raw = client.model.DesignSteel.GetSummaryResults(
-        ALL_GROUP, 0, None, None, None, None, None, None, None, group
-    )
-    data = _unpack(raw, 7, "DesignSteel.GetSummaryResults")
-
-    if data is None or data[0] == 0:
-        return {}
-
-    _count, (frames, ratios, _types, locations, combos, _errors, _warnings) = data
-
     best: dict[str, float] = {}
     result: dict[str, tuple[str, float]] = {}
 
-    for frame, ratio, location, combo in zip(frames, ratios, locations, combos):
-        frame, ratio = str(frame), float(ratio)
-
+    for frame, ratio, _type, location, combo, _error in client.steel_summary(ALL_GROUP):
         if ratio > best.get(frame, float("-inf")):
             best[frame] = ratio
-            result[frame] = (str(combo).strip(), float(location))
+            result[frame] = (combo.strip(), location)
 
     return result
-
 
 def read_steel_flexure_ratios(
     client: SapClient,

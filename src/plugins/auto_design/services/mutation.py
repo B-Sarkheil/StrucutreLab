@@ -23,7 +23,7 @@ is one frame or a group of linked frames, see `gene_groups.py`):
    r_gov = max(stress ratio / DCR goal, deflection ratio) of the frame. The
    KIND of the larger one decides the order:
 
-       deflection                      -> I33
+       deflection                       -> I33
        stress, MMajRatio is the largest -> Z33
        stress, MMinRatio is the largest -> Z22
        stress, PRatio is the largest    -> Area

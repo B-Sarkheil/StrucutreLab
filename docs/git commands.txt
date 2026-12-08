@@ -3,7 +3,7 @@ cd "D:\Behnam\StrucutreLab"
 
 
 git add .
-git commit -m "Consider concrete column rebar in section ordering, rectify concrete element wrong log in directed mutation"
+git commit -m "Move evoking sap summary designs to sap_client"
 git push origin main
 
 
