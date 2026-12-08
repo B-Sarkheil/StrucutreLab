@@ -30,8 +30,9 @@ is one frame or a group of linked frames, see `gene_groups.py`):
 
    The three stress components are compared at the governing load combination
    of the frame (they come from one row of the steel design table, see
-   `design_results.read_steel_flexure_ratios`). A frame without them (for
-   example a concrete frame) uses Z33. On a tie the order of the list above
+   `design_results.read_steel_flexure_ratios`). A concrete frame has no such ratios (SAP2000 gives no detail results for
+   concrete) and always uses Z33, logged as "major bending". A STEEL frame
+   without them is a real gap and is logged as "not found" (it also uses Z33). On a tie the order of the list above
    wins (deflection loses to stress, then Z33, Z22, Area).
    The orders only contain the sections allowed for the unit (type of the
    frames and Material Type), so a step never leaves the allowed sections.
@@ -55,9 +56,9 @@ from src.plugins.auto_design.services.fitness import Fitness
 from src.plugins.auto_design.services.section_ordering import (
     AXIAL,
     DEFLECTION,
+    MAJOR,
     MINOR,
     NOT_FOUND,
-    STRESS,
     step_section,
 )
 
@@ -69,7 +70,7 @@ class DirectedMove:
     """What the directed mutation would do to one unit."""
 
     ratio: float  # r_gov of the unit
-    kind: str  # order kind (STRESS, MINOR, AXIAL, DEFLECTION)
+    kind: str  # order kind (MAJOR, MINOR, AXIAL, DEFLECTION)
     steps: int  # steps toward weaker sections (negative = stronger), never 0
     section: str  # the section after the move (may equal the current one at the end of the list)
 
@@ -88,16 +89,21 @@ def weaker_steps(r_gov: float) -> int:
         return -2
     return -3
 
-
 def stress_order_kind(fitness: Fitness, frame: str) -> str:
-    """Order kind used when the STRESS ratio of `frame` governs: the largest of
-    MMajRatio (STRESS, Z33), MMinRatio (MINOR, Z22) and PRatio (AXIAL, Area).
-    If all three stress ratios are unavailable, return NOT_FOUND.
-    NOT_FOUND still uses Z33 for section ordering.
+    """Order kind used when the MAJOR ratio of `frame` governs: the largest of
+    MMajRatio (MAJOR, Z33), MMinRatio (MINOR, Z22) and PRatio (AXIAL, Area).
+
+    A concrete frame has none of the three (SAP2000 gives no detail design
+    results for concrete): it always gets MAJOR (Z33), logged as major bending.
+    For a steel frame whose three ratios are unavailable, return NOT_FOUND
+    (a real gap, kept visible in the log). NOT_FOUND still sorts by Z33.
     """
 
+    if frame in fitness.concreteFrames:
+        return MAJOR
+
     candidates = (
-        (fitness.majorRatios.get(frame), STRESS),
+        (fitness.majorRatios.get(frame), MAJOR),
         (fitness.minorRatios.get(frame), MINOR),
         (fitness.axialRatios.get(frame), AXIAL),
     )
@@ -112,8 +118,6 @@ def stress_order_kind(fitness: Fitness, frame: str) -> str:
             best = (value, kind)
 
     return best[1] if best is not None else NOT_FOUND
-
-
 def unit_governing(
     unit: Sequence[str], fitness: object, dcr_goal: float
 ) -> tuple[float, str] | None:

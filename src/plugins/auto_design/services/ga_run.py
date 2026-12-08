@@ -72,7 +72,7 @@ from src.plugins.auto_design.services.genetic_operators import crossover_swaps
 from src.plugins.auto_design.services.mutation import mutate_child
 from src.plugins.auto_design.services.seismic_update import update_seismic_loads
 from src.plugins.auto_design.services.section_ordering import (
-    KINDS, read_section_properties, sort_strong_to_weak,
+    KINDS, read_column_rebar, read_section_properties, sort_strong_to_weak,
 )
 from src.plugins.auto_design.services.first_generation import list_member_models
 from src.plugins.auto_design.services.column_width_rule import (
@@ -435,6 +435,46 @@ def _mark_rule_violations(ctx: GAContext) -> None:
     for member in ctx.population:
         member.ruleViolations = _rule_violations(ctx, member.genes)
 
+def _read_column_rebar(ctx: GAContext) -> dict[str, float]:
+    """Step 8.0: longitudinal rebar of the concrete column sections.
+
+    Looks at every concrete section that can be given to a column (the
+    allowed sections of the units that contain a column, plus the reference
+    sections of the columns). A column section whose rebar is set to Design
+    stops the run: SAP2000 then gives no meaningful PMM ratio. All such
+    sections are listed together. Returns section -> As (tie-break of the
+    strong -> weak orders). The reference model must be open."""
+
+    column_frames = {f for f, role in ctx.frameRoles.items() if role == COLUMN}
+    candidates = {ctx.frameSections[f] for f in column_frames if f in ctx.frameSections}
+
+    for unit, choices in zip(ctx.units, ctx.unitChoices):
+        if column_frames.intersection(unit):
+            candidates.update(choices)
+
+    concrete = sorted(
+        s.name for s in ctx.sections
+        if s.materialType.lower() == "concrete" and s.name in candidates
+    )
+
+    if not concrete:
+        return {}
+
+    areas, design = read_column_rebar(ctx.sap, concrete)
+
+    if design:
+        shown = ", ".join(design[:10]) + (" ..." if len(design) > 10 else "")
+        raise ValueError(
+            f"{len(design)} concrete column section(s) have the longitudinal rebar set to Design: "
+            f"{shown}. Set them to Check (reinforcement to be checked) in SAP2000 and start again."
+        )
+
+    logger.info(
+        "Step 8.0 - Column rebar: concrete column sections=%d, with rebar area=%d",
+        len(concrete), len(areas),
+    )
+
+    return areas
 
 def _prepare_dna(ctx: GAContext) -> int:
     """Part of step 8 shared by the random start and the resume: check the
@@ -475,9 +515,11 @@ def _prepare_dna(ctx: GAContext) -> int:
     ctx.units = build_units(ctx.frameSections, ctx.frameLinks)
     ctx.unitChoices = unit_options(ctx.units, options)
 
+    rebar_areas = _read_column_rebar(ctx)  # stops the run for a column section set to Design
+
     if ctx.params.directedMutationPercent > 0:
         ctx.monitor.status("Reading Z33, Z22, I33 and Area of the sections for the directed mutation")
-        properties = read_section_properties(ctx.sap)
+        properties = read_section_properties(ctx.sap, rebar_areas)
         ctx.unitOrders = {
             kind: [sort_strong_to_weak(c, properties, kind) for c in ctx.unitChoices]
             for kind in KINDS

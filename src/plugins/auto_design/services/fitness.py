@@ -43,8 +43,8 @@ from src.plugins.auto_design.services.deflection import (
     read_deflection_ratios,
 )
 from src.plugins.auto_design.services.design_results import (
+    read_design_ratios,
     read_steel_flexure_ratios,
-    read_stress_ratios,
     read_total_weight,
 )
 
@@ -87,6 +87,7 @@ class Fitness:
     majorRatios: dict[str, float] = field(default_factory=dict)  # frame -> MMajRatio
     minorRatios: dict[str, float] = field(default_factory=dict)  # frame -> MMinRatio
     axialRatios: dict[str, float] = field(default_factory=dict)  # frame -> PRatio
+    concreteFrames: frozenset[str] = field(default_factory=frozenset)  # frames designed as concrete (no detail ratios)
 
 
 # ---------------------------------------------------------------------
@@ -179,7 +180,7 @@ def fitness_calculator(
 
     weight = read_total_weight(sap)
 
-    stress_ratios = read_stress_ratios(sap)
+    stress_ratios, concrete_frames = read_design_ratios(sap)
     deflection_ratios = read_deflection_ratios(sap, deflection) if use_deflection else {}
     major_ratios, minor_ratios, axial_ratios = (
         read_steel_flexure_ratios(sap) if flexure_ratios else ({}, {}, {})
@@ -217,6 +218,7 @@ def fitness_calculator(
         majorRatios=major_ratios,
         minorRatios=minor_ratios,
         axialRatios=axial_ratios,
+        concreteFrames=concrete_frames,
     )
 
     sap.save_model_as(sap_path)  # keep the analysis and design results in the file

@@ -34,9 +34,14 @@ WEIGHT_TABLE = "Material List 1 - By Object Type"
 ALL_GROUP = "ALL"  # the group every SAP2000 model has
 
 # A concrete beam has no ratio, only an error message when it fails. A
-# failed beam gets this fixed ratio (strict on purpose, so the GA strongly
-# avoids it). The same value is the least ratio of a steel or concrete
-# column frame that reports an error message.
+# failed beam gets this fixed ratio. The same value is the least ratio of a
+# steel frame or a concrete column that reports an error message.
+#
+# NOTE (1.5 on purpose): the directed mutation moves a unit TWO step stronger
+# when 1.2 < r_gov <= 2 (`mutation.weaker_steps`), so an element with a
+# design error gets exactly two step stronger.
+# The value is a stress ratio and is divided by the DCR goal before
+# r_gov is formed, so usually "two step" will occure.
 ERROR_RATIO = 1.5
 
 _NO_MESSAGE = {"", "no message", "none", "n/a", "-"}
@@ -200,15 +205,22 @@ def read_concrete_beam_ratios(client: SapClient) -> dict[str, float]:
     return result
 
 
-def read_stress_ratios(client: SapClient) -> dict[str, float]:
-    """Frame -> stress ratio of every designed frame (steel, concrete column,
-    concrete beam). A frame is in only one of the three; if it is in more
-    than one the largest ratio is kept."""
+def read_design_ratios(client: SapClient) -> tuple[dict[str, float], frozenset[str]]:
+    """(frame -> stress ratio of every designed frame, frames designed as concrete).
+
+    A frame is in only one of the three readers; if it is in more than one the
+    largest ratio is kept. The concrete frames are returned because SAP2000 gives
+    no detail design results for them (no major / minor / axial ratios), which the
+    directed mutation needs to know (`mutation.stress_order_kind`)."""
+
+    steel = read_steel_ratios(client)
+    columns = read_concrete_column_ratios(client)
+    beams = read_concrete_beam_ratios(client)
 
     result: dict[str, float] = {}
 
-    for reader in (read_steel_ratios, read_concrete_column_ratios, read_concrete_beam_ratios):
-        for frame, ratio in reader(client).items():
+    for part in (steel, columns, beams):
+        for frame, ratio in part.items():
             _keep_max(result, frame, ratio)
 
     if not result:
@@ -217,7 +229,15 @@ def read_stress_ratios(client: SapClient) -> dict[str, float]:
             "Check the design code and the design settings of the reference model."
         )
 
-    return result
+    concrete = (set(columns) | set(beams)) - set(steel)
+
+    return result, frozenset(concrete)
+
+
+def read_stress_ratios(client: SapClient) -> dict[str, float]:
+    """Frame -> stress ratio of every designed frame (see `read_design_ratios`)."""
+
+    return read_design_ratios(client)[0]
 
 # ---------------------------------------------------------------------
 # Major flexure / minor flexure / axial ratios at the governing point (directed mutation)

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import logging
 import os
+from dataclasses import dataclass
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -72,6 +73,13 @@ def _return_code(result) -> int:
 
     return int(result[0]) if isinstance(result, tuple) else int(result)
 
+@dataclass(frozen=True)
+class ColumnRebar:
+    """Longitudinal rebar of a concrete column section."""
+
+    bars: int  # number of longitudinal bars
+    barSize: str  # name of the rebar size (PropRebar)
+    toBeDesigned: bool  # True = rebar set to Design, False = Check
 
 class SapClient:
     """A live connection to one SAP2000 instance."""
@@ -466,6 +474,48 @@ class SapClient:
             logger.warning("PropFrame.GetModifiers failed for section '%s'", section, exc_info=True)
 
         return 1.0
+
+    def column_rebar(self, section: str) -> ColumnRebar | None:
+        """Longitudinal rebar of a concrete column section, or None when the
+        section has no column rebar data (not a concrete column section)."""
+
+        result = self.model.PropFrame.GetRebarColumn(
+            section, "", "", 0, 0, 0.0, 0, 0, 0, "", "", 0.0, 0, 0, False
+        )
+
+        # (ret, MatPropLong, MatPropConfine, Pattern, ConfineType, Cover, NumberCBars,
+        #  NumberR3Bars, NumberR2Bars, RebarSize, TieSize, TieSpacingLongit,
+        #  Number2DirTieBars, Number3DirTieBars, ToBeDesigned)
+        if not isinstance(result, tuple) or len(result) != 15:
+            raise SapError(f"Unexpected result of PropFrame.GetRebarColumn: {result!r}")
+
+        if result[0] != 0:
+            return None
+
+        pattern, circular_bars, r3_bars, r2_bars = (int(result[i]) for i in (3, 6, 7, 8))
+
+        if pattern == 1:  # rectangular: bars along the four faces, corners counted once
+            bars = max(0, 2 * (r3_bars + r2_bars) - 4)
+        elif pattern == 2:  # circular
+            bars = max(0, circular_bars)
+        else:
+            bars = 0
+
+        return ColumnRebar(bars, str(result[9]), bool(result[14]))
+
+    def rebar_bar_area(self, size: str) -> float | None:
+        """Area of one bar of a rebar size (present units), or None when it cannot be read."""
+
+        result = self.model.PropRebar.GetProp(size, 0.0, 0.0)
+
+        # (ret, Area, Diameter)
+        if not isinstance(result, tuple) or len(result) != 3:
+            raise SapError(f"Unexpected result of PropRebar.GetProp: {result!r}")
+
+        if result[0] != 0:
+            return None
+
+        return float(result[1])
 
     def table_keys(self) -> list[str]:
         """Keys of all database tables available in the open model."""

@@ -1,18 +1,26 @@
-"""Auto Design - step 9.1.4 (directed mutation): sections ordered from strong to weak (no Qt).
+"""Auto Design - step 9.1.5 (directed mutation): sections ordered from strong to weak (no Qt).
 
 The order depends on the kind of the governing ratio of a unit:
 
-* STRESS      (major axis flexure, MMajRatio)  -> plastic modulus about axis 3-3, field `Z33`,
+* MAJOR       (major axis flexure, MMajRatio)  -> plastic modulus about axis 3-3, field `Z33`,
 * MINOR       (minor axis flexure, MMinRatio)  -> plastic modulus about axis 2-2, field `Z22`,
 * AXIAL       (axial force, PRatio)            -> cross-section area, field `Area`,
 * DEFLECTION  (beam drift)                     -> moment of inertia about axis 3-3, field `I33`.
 
-STRESS is also the fallback kind when a frame has no major / minor / axial
-ratios (for example a concrete frame).
+MAJOR is also the kind of every concrete frame (SAP2000 gives no detail
+results for concrete) and the fallback of a steel frame without them.
 
 A bigger value is a stronger section. All values are read from the SAP2000
 table `Frame Section Properties 01 - General` (model open, kgf-m-C units).
 A section whose value is missing or not a number counts as 0 (the weakest).
+
+TIE-BREAK (concrete columns): two sections with the same value (for example two
+column sections with the same Z33) are ordered by the area of their
+longitudinal rebar As: the larger As is the stronger one. This is not always
+right (many bars can make up for a smaller depth) but it is usually right. The
+tie-break is part of the order, which is built ONCE in step 8.0 and used to the
+end of the run. A section without rebar data (steel, concrete beam) has As = 0,
+so the tie-break changes nothing for it; equal values are then ordered by name.
 
 The orders are always built from the sections allowed for a unit (allowed for
 the type of its frames and of the same Material Type), see
@@ -29,28 +37,78 @@ from src.plugins.auto_design.services.section_materials import SECTION_TABLE
 
 logger = logging.getLogger(__name__)
 
-STRESS = "major bending"
+MAJOR = "major bending"
 MINOR = "minor bending"
 AXIAL = "axial"
 DEFLECTION = "deflection"
 NOT_FOUND = "not found"
 
-KINDS = (STRESS, MINOR, AXIAL, DEFLECTION, NOT_FOUND)
+KINDS = (MAJOR, MINOR, AXIAL, DEFLECTION, NOT_FOUND)
 
 # kind -> field of the section table used to sort
 ORDER_FIELD = {
-    STRESS: "Z33",
+    MAJOR: "Z33",
     MINOR: "Z22",
     AXIAL: "Area",
     DEFLECTION: "I33",
     NOT_FOUND: "Z33",
 }
 
+# Key of the rebar area in the dict of a section (NOT a kind: it has no order
+# of its own, it only breaks ties).
+REBAR = "rebar area"
 
-def read_section_properties(client: SapClient) -> dict[str, dict[str, float]]:
-    """Section name -> {kind: value of its order field} for every kind in KINDS."""
+
+def read_column_rebar(
+    client: SapClient, sections: Iterable[str]
+) -> tuple[dict[str, float], list[str]]:
+    """(section -> As, sections whose rebar is set to Design) for concrete column sections.
+
+    `sections` are concrete sections that can be given to a column. As is the
+    number of longitudinal bars times the area of one bar (m^2 in kgf-m-C).
+    A section that is not a column section (no column rebar data) is skipped.
+    A section with the rebar set to Design has no defined As: it is only
+    reported (the PMM ratio of such a column is meaningless, step 8.0 stops)."""
+
+    areas: dict[str, float] = {}
+    design: list[str] = []
+    bar_areas: dict[str, float | None] = {}
+
+    for name in dict.fromkeys(sections):
+        rebar = client.column_rebar(name)
+
+        if rebar is None:
+            continue
+
+        if rebar.toBeDesigned:
+            design.append(name)
+            continue
+
+        if rebar.barSize not in bar_areas:
+            bar_areas[rebar.barSize] = client.rebar_bar_area(rebar.barSize)
+
+        bar = bar_areas[rebar.barSize]
+
+        if bar is None:
+            logger.warning(
+                "Mutation orders: section='%s', area of rebar size '%s' not available (As counts as 0)",
+                name, rebar.barSize,
+            )
+            areas[name] = 0.0
+        else:
+            areas[name] = rebar.bars * bar
+
+    return areas, design
+
+
+def read_section_properties(
+    client: SapClient, rebar_areas: dict[str, float] | None = None
+) -> dict[str, dict[str, float]]:
+    """Section name -> {kind: value of its order field} for every kind in KINDS,
+    plus REBAR (As of a concrete column section, 0 when unknown)."""
 
     result: dict[str, dict[str, float]] = {}
+    rebar_areas = rebar_areas or {}
 
     for row in client.read_table(SECTION_TABLE):
         name = pick_field(row, "SectionName", SECTION_TABLE)
@@ -67,6 +125,7 @@ def read_section_properties(client: SapClient) -> dict[str, dict[str, float]]:
                     "Mutation orders: section='%s', %s='%s' is not a number (counts as 0)", name, field_name, text
                 )
 
+        values[REBAR] = rebar_areas.get(name, 0.0)
         result[name] = values
 
     return result
@@ -76,8 +135,8 @@ def sort_strong_to_weak(
     sections: Iterable[str], properties: dict[str, dict[str, float]], kind: str
 ) -> list[str]:
     """The sections (without repeats) from the strongest to the weakest by
-    `kind` (STRESS: Z33, MINOR: Z22, AXIAL: Area, DEFLECTION: I33). Equal
-    values: by name."""
+    `kind` (MAJOR: Z33, MINOR: Z22, AXIAL: Area, DEFLECTION: I33). Equal
+    values: the larger rebar area As is stronger (concrete columns), then by name."""
 
     if kind not in ORDER_FIELD:
         raise ValueError(f"Unknown order kind '{kind}'.")
@@ -85,7 +144,10 @@ def sort_strong_to_weak(
     def value(section: str) -> float:
         return properties.get(section, {}).get(kind, 0.0)
 
-    return sorted(dict.fromkeys(sections), key=lambda s: (-value(s), s))
+    def rebar(section: str) -> float:
+        return properties.get(section, {}).get(REBAR, 0.0)
+
+    return sorted(dict.fromkeys(sections), key=lambda s: (-value(s), -rebar(s), s))
 
 
 def step_section(ordered: list[str], current: str, weaker_steps: int) -> str | None:

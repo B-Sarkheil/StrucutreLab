@@ -3,7 +3,7 @@ cd "D:\Behnam\StrucutreLab"
 
 
 git add .
-git commit -m "README summarized"
+git commit -m "Consider concrete column rebar in section ordering, rectify concrete element wrong log in directed mutation"
 git push origin main
 
 
