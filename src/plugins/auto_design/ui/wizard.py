@@ -115,6 +115,13 @@ class AutoDesignWizard(QStackedWidget):
     # -----------------------------------------------------------------
 
     def _show_sections(self, sap_path: str, first_generation_folder: str = "") -> None:
+        # A different reference file or first generation folder makes the
+        # result of the last run invalid (Next on the GA settings page).
+        if (
+            sap_path != self.sap_path
+            or first_generation_folder != self.first_generation_folder
+        ):
+            self._discard_result()
         self.sap_path = sap_path
         self.first_generation_folder = first_generation_folder
         logger.info(
@@ -367,6 +374,7 @@ class AutoDesignWizard(QStackedWidget):
             page = GASettingsPage(self.sap_path or "")
             page.back_requested.connect(self._back_to_constraints)
             page.run_requested.connect(self._on_params_accepted)
+            page.next_request.connect(self._show_run_results)
 
             self._ga_page = page
             self.addWidget(page)
@@ -380,6 +388,7 @@ class AutoDesignWizard(QStackedWidget):
             self.first_generation_folder, self._first_generation_count()
         )
 
+        self._sync_ga_next()
         self.setCurrentWidget(self._ga_page)
     
 
@@ -485,6 +494,8 @@ class AutoDesignWizard(QStackedWidget):
             logger.error("Cannot start the run: input data is missing")
             return
 
+        self._discard_result() # the new run replaces the result of the old one
+
         context = GAContext(
             sap=self.sap,
             params=self.params,
@@ -530,6 +541,7 @@ class AutoDesignWizard(QStackedWidget):
     def _back_to_ga_settings(self) -> None:
         # The run page only allows Back once the run has stopped.
         if self._run_worker is None and self._ga_page is not None:
+            self._sync_ga_next()
             self.setCurrentWidget(self._ga_page)
 
     def _on_run_succeeded(self, context: GAContext) -> None:
@@ -567,6 +579,26 @@ class AutoDesignWizard(QStackedWidget):
             self.removeWidget(self._typing_page)
             self._typing_page.deleteLater()
             self._typing_page = None
+
+    def _discard_result(self) -> None:
+        """Forget the finished run (and its typing page)."""
+
+        self.context = None
+        self._drop_typing_page()
+        self._sync_ga_next()
+
+    def _has_result(self) -> bool:
+        return self.context is not None and self._run_worker is None
+
+    def _sync_ga_next(self) -> None:
+        if self._ga_page is not None:
+            self._ga_page.set_result_available(self._has_result())
+
+    def _show_run_results(self) -> None:
+        """Next of the GA settings page: the run page of the last finished run."""
+
+        if self._has_result() and self._run_page is not None:
+            self.setCurrentWidget(self._run_page)
 
     def _show_typing(self) -> None:
         ctx = self.context

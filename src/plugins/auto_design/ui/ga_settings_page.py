@@ -23,7 +23,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QColor, QIcon, QPixmap
+from PySide6.QtGui import QColor, QIcon, QPixmap, QRegion
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
@@ -48,7 +48,6 @@ from src.plugins.auto_design.ui.icons import evolution_run_icon
 from src.plugins.sld_to_sap.ui.icons import folder_icon
 from src.ui.theme import AMBER, BLUE, CYAN, FONT_TITLE, ICONS_DIR, PAPER, STEEL_DIM
 from src.ui.widgets import arrow_icon
-from PySide6.QtGui import QColor, QIcon, QPixmap, QRegion
 
 DEFAULT_FOLDER_NAME = "SAP Models"
 RESUME_FOLDER_NAME = "SAP Models (Resumed)"  # default database folder of a resume
@@ -100,6 +99,7 @@ class GASettingsPage(QWidget):
     """Parameter form of the genetic algorithm."""
 
     back_requested = Signal()
+    next_request = Signal()
     run_requested = Signal(object)  # AutoDesignParams
 
     def __init__(self, sap_path: str = "", parent: QWidget | None = None):
@@ -227,6 +227,16 @@ class GASettingsPage(QWidget):
         self.back_button.setMinimumSize(110, 42)
         self.back_button.clicked.connect(self.back_requested.emit)
 
+        self.next_button = QPushButton("Next")
+        self.next_button.setIcon(arrow_icon("right"))
+        self.next_button.setIconSize(QSize(32, 24))
+        self.next_button.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.next_button.setObjectName("primaryButton")
+        self.next_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.next_button.setMinimumSize(110, 42)
+        self.next_button.clicked.connect(self.next_requested.emit)
+        self.set_result_available(False)
+
         self.run_button = QPushButton("  Simulate Evolution")
         self.run_button.setObjectName("runButton")
         run_icon = QPixmap(str(RUN_ICON_PNG))
@@ -255,7 +265,7 @@ class GASettingsPage(QWidget):
         footer.addStretch(1)
         footer.addWidget(self.run_button)
         footer.addStretch(1)
-        footer.addSpacing(self.back_button.minimumWidth())  # keeps the run button centered
+        footer.addWidget(self.next_button, 0, Qt.AlignmentFlag.AlignVCenter)
 
         layout.addLayout(footer)
         layout.addStretch()
@@ -361,7 +371,16 @@ class GASettingsPage(QWidget):
             edit.setStyleSheet("")
             edit.setToolTip("")
 
-        return str(Path(self._sap_path).parent / DEFAULT_FOLDER_NAME)
+    def set_result_available(self, available: bool) -> None:
+        """Next is enabled only while a finished run of the current reference
+        model (and first generation folder) exists; the wizard calls this."""
+
+        self.next_button.setEnabled(available)
+        self.next_button.setToolTip(
+            "Show the results of the last run"
+            if available
+            else "No finished run for this model yet. Press Simulate Evolution."
+        )
 
     def _on_folder_typed(self, _text: str) -> None:
         self._folder_edited = True
