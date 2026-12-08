@@ -3,7 +3,7 @@ cd "D:\Behnam\StrucutreLab"
 
 
 git add .
-git commit -m "Improve logs of directed mutaion details based on r_gov types"
+git commit -m "README summarized"
 git push origin main
 
 
