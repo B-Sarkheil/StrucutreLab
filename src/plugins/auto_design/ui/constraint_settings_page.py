@@ -4,7 +4,7 @@ the GA settings page, step 4.3, follows).
 Collects the constraint settings of the run:
 
 * DCR Goal (positive real number, default 1),
-* Deflection Goal: the user types only the number n of "L / n" (positive
+* Beam Deflection Goal: the user types only the number n of "L / n" (positive
   integer, default 300); the page shows the meaning live ("L / 300"),
 * Element Constraint Coefficient (DCR and Deflection) (positive real, default 1),
 * General Constraint Coefficient (Drift) (positive real, default 1),
@@ -217,7 +217,7 @@ class ConstraintSettingsPage(QWidget):
 
         self.dcrGoal = Field("DCR Goal", "Positive number")
         self.deflectionDivisor = Field(
-            "Deflection Goal (L / n): enter n", "Positive integer"
+            "Beam Deflection Goal (L / n): enter n", "Positive integer"
         )
         self.elementCoefficient = Field(
             "Element Constraint Coefficient (DCR and Deflection)", "Positive number"
@@ -231,7 +231,7 @@ class ConstraintSettingsPage(QWidget):
         self.elementCoefficient.edit.setText("1")
         self.generalCoefficient.edit.setText("1")
 
-        # live meaning of the number typed for the deflection goal
+        # live meaning of the number typed for the beam deflection goal
         self.deflection_preview = QLabel("")
         self.deflection_preview.setObjectName("deflectionPreview")
         self.deflection_preview.setMinimumWidth(80)

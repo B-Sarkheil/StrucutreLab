@@ -234,7 +234,7 @@ class GASettingsPage(QWidget):
         self.next_button.setObjectName("primaryButton")
         self.next_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.next_button.setMinimumSize(110, 42)
-        self.next_button.clicked.connect(self.next_requested.emit)
+        self.next_button.clicked.connect(self.next_request.emit)
         self.set_result_available(False)
 
         self.run_button = QPushButton("  Simulate Evolution")

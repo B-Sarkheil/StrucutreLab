@@ -42,7 +42,7 @@ class ConstraintParams:
     """Validated values of the Constraint settings page (step 4.2)."""
 
     dcrGoal: float = 1.0  # DCR Goal, > 0 (the stress ratio limit)
-    deflectionDivisor: int = 300  # n of the deflection goal L / n, > 0
+    deflectionDivisor: int = 300  # n of the beam deflection goal L / n, > 0
     elementCoefficient: float = 1.0  # Element Constraint Coefficient (DCR and Deflection), > 0
     generalCoefficient: float = 1.0  # General Constraint Coefficient (Drift), > 0
     deflectionCombo: str = ""  # load combination of the deflection check
