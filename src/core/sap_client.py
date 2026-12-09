@@ -75,11 +75,26 @@ def _return_code(result) -> int:
 
 @dataclass(frozen=True)
 class ColumnRebar:
-    """Longitudinal rebar of a concrete column section."""
+    """Longitudinal rebar and ties of a concrete column section."""
 
     bars: int  # number of longitudinal bars
     barSize: str  # name of the rebar size (PropRebar)
     toBeDesigned: bool  # True = rebar set to Design, False = Check
+    pattern: int = 0  # 1 = rectangular, 2 = circular
+    confineType: int = 1  # 1 = ties, 2 = spiral
+    cover: float = 0.0  # clear cover of the ties (m)
+    tieSize: str = ""  # name of the tie rebar size
+    tieSpacing: float = 0.0  # spacing along the column (m)
+    ties2: int = 0  # confinement bars in the 2-direction
+    ties3: int = 0  # confinement bars in the 3-direction
+
+
+@dataclass(frozen=True)
+class BeamRebar:
+    """Covers of a concrete beam section (to the centre of the longitudinal bars)."""
+
+    coverTop: float
+    coverBottom: float
 
 class SapClient:
     """A live connection to one SAP2000 instance."""
@@ -501,10 +516,22 @@ class SapClient:
         else:
             bars = 0
 
-        return ColumnRebar(bars, str(result[9]), bool(result[14]))
+        return ColumnRebar(
+            bars=bars,
+            barSize=str(result[9]),
+            toBeDesigned=bool(result[14]),
+            pattern=pattern,
+            confineType=int(result[4]),
+            cover=float(result[5]),
+            tieSize=str(result[10]),
+            tieSpacing=float(result[11]),
+            ties2=int(result[12]),
+            ties3=int(result[13]),
+        )
 
-    def rebar_bar_area(self, size: str) -> float | None:
-        """Area of one bar of a rebar size (present units), or None when it cannot be read."""
+
+    def rebar_bar_props(self, size: str) -> tuple[float, float] | None:
+        """(area, diameter) of one bar of a rebar size (present units), or None when it cannot be read."""
 
         result = self.model.PropRebar.GetProp(size, 0.0, 0.0)
 
@@ -515,7 +542,31 @@ class SapClient:
         if result[0] != 0:
             return None
 
-        return float(result[1])
+        return float(result[1]), float(result[2])
+
+    def rebar_bar_area(self, size: str) -> float | None:
+        """Area of one bar of a rebar size (present units), or None when it cannot be read."""
+
+        props = self.rebar_bar_props(size)
+
+        return None if props is None else props[0]
+
+    def beam_rebar(self, section: str) -> BeamRebar | None:
+        """Covers of a concrete beam section, or None when the section has no
+        beam rebar data (it is not a concrete beam section)."""
+
+        result = self.model.PropFrame.GetRebarBeam(section, "", "", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+
+        # (ret, MatPropLong, MatPropConfine, CoverTop, CoverBot,
+        #  TopLeftArea, TopRightArea, BotLeftArea, BotRightArea)
+        if not isinstance(result, tuple) or len(result) != 9:
+            raise SapError(f"Unexpected result of PropFrame.GetRebarBeam: {result!r}")
+
+        if result[0] != 0:
+            return None
+
+        return BeamRebar(float(result[3]), float(result[4]))
+
 
     def table_keys(self) -> list[str]:
         """Keys of all database tables available in the open model."""
@@ -690,6 +741,43 @@ class SapClient:
         return [
             (str(frame), "" if error is None else str(error))
             for frame, error in zip(frames, errors)
+        ]
+
+    def concrete_beam_rebar_areas(
+        self, group: str
+    ) -> list[tuple[str, float, float, float, float, float, float, str]]:
+        """(frame, location, TopArea, BotArea, VMajorArea, TLArea, TTArea, error message)
+        rows of the concrete beam design summary (DesignConcrete.GetSummaryResultsBeam,
+        item type Group): one row per design station. VMajorArea (Av/s) and TTArea (At/s)
+        are areas per unit length. A non-zero return code gives an empty list and one warning."""
+
+        result = self.model.DesignConcrete.GetSummaryResultsBeam(
+            group, 0, *([None] * 14), self.api.eItemType.Group
+        )
+
+        # (ret, NumberItems, 14 arrays): 0 FrameName, 1 Location, 3 TopArea, 5 BotArea,
+        # 7 VMajorArea, 9 TLArea, 11 TTArea, 12 ErrMsg (index + 2 in the tuple).
+        if not isinstance(result, tuple) or len(result) != 16:
+            raise SapError(f"Unexpected result of DesignConcrete.GetSummaryResultsBeam: {result!r}")
+
+        ret, count = result[0], int(result[1])
+
+        if ret != 0:
+            logger.warning(
+                "Design: DesignConcrete.GetSummaryResultsBeam returned the error code %s, "
+                "no beam rebar weight is counted", ret,
+            )
+            return []
+
+        frames, locations, tops, bots, shears, tls, tts, errors = (
+            list(result[index] or [])[:count] for index in (2, 3, 5, 7, 9, 11, 13, 14)
+        )
+
+        return [
+            (str(f), float(loc), float(top), float(bot), float(shear), float(tl), float(tt),
+             "" if error is None else str(error))
+            for f, loc, top, bot, shear, tl, tt, error
+            in zip(frames, locations, tops, bots, shears, tls, tts, errors)
         ]
 
     # -----------------------------------------------------------------

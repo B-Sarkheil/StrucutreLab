@@ -32,6 +32,7 @@ from PySide6.QtCore import (
     QEasingCurve,
     QElapsedTimer,
     QEvent,
+    QPoint,
     QPointF,
     QRectF,
     QSize,
@@ -93,6 +94,7 @@ from src.ui.theme import (
     STEEL_DIM,
 )
 from src.ui.widgets import arrow_icon, with_alpha
+from src.plugins.auto_design.services.rebar_weight import rebar_note
 
 # Run states (set by the wizard through `RunPage.set_state`).
 RUNNING = "running"
@@ -363,11 +365,79 @@ def _format_clock(milliseconds: int) -> str:
 
     return f"{seconds // 3600}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}"
 
+class _InfoPopup(QFrame):
+    """Small explanation window of an InfoBadge (no focus, closes with the mouse)."""
+
+    def __init__(self, parent: QWidget):
+        super().__init__(parent, Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint)
+
+        self.setObjectName("infoPopup")
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setStyleSheet(
+            f"QFrame#infoPopup {{ background: {INK_DEEP}; border: 1px solid {CYAN};"
+            f" border-radius: 8px; }}"
+            f" QLabel {{ background: transparent; color: {PAPER}; font-size: 9pt; }}"
+        )
+
+        self._label = QLabel("")
+        self._label.setWordWrap(True)
+        self._label.setFixedWidth(290)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 9, 12, 9)
+        layout.addWidget(self._label)
+
+    def set_text(self, text: str) -> None:
+        self._label.setText(text)
+
+
+class InfoBadge(QLabel):
+    """Small round "i". While the mouse is over it a small window shows the
+    explanation. Hidden while it has no text."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__("i", parent)
+
+        self.setFixedSize(16, 16)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setCursor(Qt.CursorShape.WhatsThisCursor)
+        self.setStyleSheet(
+            f"QLabel {{ background: transparent; color: {CYAN}; border: 1px solid {CYAN};"
+            f" border-radius: 8px; font-size: 8pt; font-weight: 700; }}"
+        )
+
+        self._popup = _InfoPopup(self)
+        self._text = ""
+        self.setVisible(False)
+
+    def set_text(self, text: str) -> None:
+        self._text = text
+        self._popup.set_text(text)
+        self.setVisible(bool(text))
+
+        if not text:
+            self._popup.hide()
+
+    def enterEvent(self, event):
+        if self._text:
+            self._popup.adjustSize()
+            self._popup.move(self.mapToGlobal(QPoint(-8, self.height() + 6)))
+            self._popup.show()
+
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._popup.hide()
+        super().leaveEvent(event)
+
+    def hideEvent(self, event):
+        self._popup.hide()
+        super().hideEvent(event)
 
 # ---------------------------------------------------------------------
 # Progress bar
 # ---------------------------------------------------------------------
-
 
 class EvolutionProgressBar(QWidget):
     """Large rounded bar: gradient fill, sliding stripes while the run is
@@ -1099,15 +1169,23 @@ class StatTile(QFrame):
 
         self._sub = QLabel("")
         self._sub.setObjectName("runTileSub")
+        self._info = InfoBadge()
 
-        layout.addWidget(self._caption)
+        head = QHBoxLayout()
+        head.setSpacing(6)
+        head.addWidget(self._caption)
+        head.addWidget(self._info, 0, Qt.AlignmentFlag.AlignVCenter)
+        head.addStretch(1)
+
+        layout.addLayout(head)
         layout.addWidget(self._value)
         layout.addWidget(self._sub)
 
-    def set_value(self, value: str, sub: str = "", color: str | None = None) -> None:
+    def set_value(self, value: str, sub: str = "", color: str | None = None, info: str = "") -> None:
         self._value.setText(value)
         self._value.setStyleSheet(f"color: {color};" if color else "")
         self._sub.setText(sub)
+        self._info.set_text(info)
 
 
 # ---------------------------------------------------------------------
@@ -1475,6 +1553,7 @@ class RunPage(QWidget):
         self._total = 1
         self._first_best: float | None = None
         self._first_generation = 0
+        self._rebar_note = ""
         
         self._paused_ms = 0  # total time spent in the state Paused (not counted as run time)
         self._pause_clock = QElapsedTimer()
@@ -1711,6 +1790,7 @@ class RunPage(QWidget):
         self._total = max(1, int(total_generations))
         self._first_best = None
         self._first_cv = 0.0
+        self._rebar_note= ""
 
         self._paused_ms = 0
         self._pause_clock.invalidate()
@@ -1753,7 +1833,8 @@ class RunPage(QWidget):
             self._first_generation = stats.generation
 
         self.tile_generation.set_value(f"{stats.generation} / {self._total}", "generation")
-        self.tile_best.set_value(f"{stats.bestWeight:,.1f}", WEIGHT_UNIT)
+        self._rebar_note = rebar_note() if stats.bestRebarWeight > 0 else ""
+        self.tile_best.set_value(f"{stats.bestWeight:,.1f}", WEIGHT_UNIT, info=self._rebar_note)
 
         first = self._first_best
 
@@ -1785,6 +1866,8 @@ class RunPage(QWidget):
 
         self._style_chip(self.chip_name, f"★ {name}", CYAN)
         self._style_chip(self.chip_weight, f"{weight:,.1f} {WEIGHT_UNIT}", AMBER)
+        self.weight_info.set_text(self._rebar_note)
+
         self._style_chip(
             self.chip_dcr,
             f"max DCR {max_ratio:.3f}  (goal {dcr_goal:g})",
@@ -1999,6 +2082,7 @@ class RunPage(QWidget):
         self.chip_dcr = QLabel("")
         self.chip_defl = QLabel("")
         self.chip_state = QLabel("")
+        self.weight_info=InfoBadge()
 
         chips = QHBoxLayout()
         chips.setSpacing(8)
@@ -2006,6 +2090,9 @@ class RunPage(QWidget):
         for chip in (self.chip_name, self.chip_weight, self.chip_dcr,
                      self.chip_defl, self.chip_state):
             chips.addWidget(chip, 0, Qt.AlignmentFlag.AlignLeft)
+
+            if chip is self.chip_weight:
+                chips.addWidget(self.weight_info, 0, Qt.AlignmentFlag.AlignVCenter)
 
         chips.addStretch(1)
 

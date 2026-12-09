@@ -43,10 +43,12 @@ from src.plugins.auto_design.services.deflection import (
     read_deflection_ratios,
 )
 from src.plugins.auto_design.services.design_results import (
+    read_concrete_beam_rebar,
     read_design_ratios,
     read_steel_flexure_ratios,
     read_total_weight,
 )
+from src.plugins.auto_design.services.rebar_weight import RebarModel, rebar_weights_by_frame
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +74,7 @@ class CvWeights:
 class Fitness:
     """Result of `fitness_calculator`."""
 
-    weight: float  # W (kg: the model is in kgf-m-C)
+    weight: float  # W = SAP2000 weight + rebar weight (kg: the model is in kgf-m-C)
     cv: float  # constraint violation, 0 = no violation
     elementViolation: float  # v_e
     globalViolations: dict[str, float]  # name -> v of every global constraint
@@ -88,6 +90,10 @@ class Fitness:
     minorRatios: dict[str, float] = field(default_factory=dict)  # frame -> MMinRatio
     axialRatios: dict[str, float] = field(default_factory=dict)  # frame -> PRatio
     concreteFrames: frozenset[str] = field(default_factory=frozenset)  # frames designed as concrete (no detail ratios)
+    sapWeight: float = 0.0  # weight from SAP2000 (Material List); no rebar
+    rebarWeight: float = 0.0  # weight of the reinforcing steel (rebar_weight.py)
+    rebarWeights: dict[str, float] = field(default_factory=dict)  # frame -> rebar weight (for the cost later)
+
 
 
 # ---------------------------------------------------------------------
@@ -148,6 +154,8 @@ def fitness_calculator(
     deflection: DeflectionSettings | None = None,
     dcr_goal: float = 1.0,
     flexure_ratios: bool = False,
+    rebar: RebarModel | None = None,
+    genes: dict[str, str] | None = None,
 ) -> Fitness:
     """Evaluate the SAP2000 model at `sap_path` (it is the open model, already saved).
 
@@ -178,7 +186,18 @@ def fitness_calculator(
     if not sap.run_concrete_design():
         logger.warning("Fitness: concrete design returned an error code (file=%s)", sap_path)
 
-    weight = read_total_weight(sap)
+    sap_weight = read_total_weight(sap)
+    rebar_weights: dict[str, float] = {}
+
+    if rebar is not None:
+        if genes is None:
+            raise ValueError("`genes` is needed to compute the rebar weight.")
+
+        beam_rows = read_concrete_beam_rebar(sap) if rebar.beams else {}
+        rebar_weights = rebar_weights_by_frame(rebar, genes, beam_rows)
+
+    rebar_weight = sum(rebar_weights.values())
+    weight = sap_weight + rebar_weight
 
     stress_ratios, concrete_frames = read_design_ratios(sap)
     deflection_ratios = read_deflection_ratios(sap, deflection) if use_deflection else {}
@@ -219,14 +238,18 @@ def fitness_calculator(
         minorRatios=minor_ratios,
         axialRatios=axial_ratios,
         concreteFrames=concrete_frames,
+        sapWeight=sap_weight,
+        rebarWeight=rebar_weight,
+        rebarWeights=rebar_weights,
     )
 
     sap.save_model_as(sap_path)  # keep the analysis and design results in the file
 
     logger.info(
-        "Fitness: file=%s, W=%.6g, CV=%.6g, max stress=%.3f, max deflection=%.3f",
-        Path(sap_path).name, fitness.weight, fitness.cv, fitness.maxRatio, fitness.maxDeflection,
-    )
+            "Fitness: file=%s, W=%.6g (SAP=%.6g, rebar=%.6g), CV=%.6g, max stress=%.3f, max deflection=%.3f",
+            Path(sap_path).name, fitness.weight, sap_weight, rebar_weight,
+            fitness.cv, fitness.maxRatio, fitness.maxDeflection,
+        )
 
     return fitness
 

@@ -48,6 +48,8 @@ class GenerationStats:
     maxDeflection: float = 0.0  # largest deflection ratio (limit is 1.0)
     bestName: str = ""  # name of the best member, e.g. "Gen-6-1" (shown by the DCR / Deflection chart)
     cv: float = 0.0  # constraint violation of the best member (0 = feasible)
+    bestRebarWeight: float = 0.0  # rebar part of bestWeight (0 = no concrete rebar)
+    
 
 
 def _ignore(*_args) -> None:

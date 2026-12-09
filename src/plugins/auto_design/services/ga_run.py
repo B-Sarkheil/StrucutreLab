@@ -79,6 +79,7 @@ from src.plugins.auto_design.services.column_width_rule import (
     ColumnRule, build_column_links, count_violations, prune_beam_options,
     read_section_dimensions, repair_columns,
 )
+from src.plugins.auto_design.services.rebar_weight import RebarModel, frame_lengths, read_rebar_model
 
 
 logger = logging.getLogger(__name__)
@@ -117,6 +118,7 @@ class GAContext:
     unitChoices: list[list[str]] = field(default_factory=list)  # allowed sections of every unit (step 8)
     unitOrders: dict[str, list[list[str]]] = field(default_factory=dict)  # kind -> strong->weak list per unit (step 8)
     columnRule: ColumnRule | None = None  # column width / height rule (step 8.0), None = off
+    rebar: RebarModel | None = None  # rebar weight data (step 8.0), None = no concrete section
 
 
 def prepare_database_folder(ctx: GAContext) -> None:
@@ -306,6 +308,8 @@ def _evaluate(ctx: GAContext, path: Path, genes: dict[str, str]):
         deflection=ctx.deflection,
         dcr_goal=ctx.dcrGoal,
         flexure_ratios=ctx.params.directedMutationPercent > 0,
+        rebar=ctx.rebar,
+        genes=genes,
     )
 
 
@@ -397,6 +401,7 @@ def _report_generation(ctx: GAContext, generation: int) -> None:
             maxDeflection=best.fitness.maxDeflection,
             bestName=best.name,
             cv=best.fitness.cv,
+            bestRebarWeight=best.fitness.rebarWeight,
         )
     )
 
@@ -476,6 +481,39 @@ def _read_column_rebar(ctx: GAContext) -> dict[str, float]:
 
     return areas
 
+def _prepare_rebar_weight(ctx: GAContext) -> RebarModel | None:
+    """Step 8.0: data for the rebar weight of the concrete sections the run can use
+    (reference sections + allowed sections of every unit). The kind of a section
+    (column / beam) comes from its definition in SAP2000. The reference model must be open."""
+
+    concrete = {s.name for s in ctx.sections if s.materialType.lower() == "concrete"}
+    used = set(ctx.frameSections.values())
+
+    for choices in ctx.unitChoices:
+        used.update(choices)
+
+    names = sorted(used & concrete)
+
+    if not names:
+        logger.info("Step 8.0 - Rebar weight: no concrete section, rebar weight is off")
+        return None
+
+    lengths = frame_lengths(ctx.frameConnectivity, ctx.jointCoordinates)
+    missing = sorted(f for f in ctx.frameSections if f not in lengths)
+
+    if missing:
+        shown = ", ".join(missing[:10]) + (" ..." if len(missing) > 10 else "")
+        raise ValueError(f"{len(missing)} frame(s) have no length (joint without coordinates): {shown}.")
+
+    model = read_rebar_model(ctx.sap, names, read_section_dimensions(ctx.sap), lengths)
+
+    logger.info(
+        "Step 8.0 - Rebar weight: concrete sections=%d, column type=%d, beam type=%d",
+        len(names), len(model.columns), len(model.beams),
+    )
+
+    return model
+
 def _prepare_dna(ctx: GAContext) -> int:
     """Part of step 8 shared by the random start and the resume: check the
     frame roles, build the deflection settings and the constraint settings, the
@@ -516,6 +554,8 @@ def _prepare_dna(ctx: GAContext) -> int:
     ctx.unitChoices = unit_options(ctx.units, options)
 
     rebar_areas = _read_column_rebar(ctx)  # stops the run for a column section set to Design
+    
+    ctx.rebar = _prepare_rebar_weight(ctx)
 
     if ctx.params.directedMutationPercent > 0:
         ctx.monitor.status("Reading Z33, Z22, I33 and Area of the sections for the directed mutation")

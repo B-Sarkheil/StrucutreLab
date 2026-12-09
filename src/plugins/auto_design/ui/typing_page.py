@@ -79,6 +79,7 @@ from src.plugins.auto_design.ui.run_page import (
     GREEN,
     PAGE_STYLE as RUN_STYLE,
     StatTile,
+    InfoBadge,
 )
 from src.ui.theme import (
     AMBER,
@@ -96,6 +97,7 @@ from src.ui.theme import (
     STEEL_DIM,
 )
 from src.ui.widgets import arrow_icon
+from src.plugins.auto_design.services.rebar_weight import TYPIFY_NOTE, rebar_note
 
 logger = logging.getLogger(__name__)
 
@@ -414,7 +416,7 @@ class _ResultCard(QFrame):
     """The report of one Typify press: a big framed card with the weight
     increase, one small tile per type, and a status line (save, errors)."""
 
-    def __init__(self, parent: QWidget | None = None):
+    def __init__(self, show_rebar_note: bool = False, parent = None):
         super().__init__(parent)
 
         self.setObjectName("resultCard")
@@ -445,7 +447,14 @@ class _ResultCard(QFrame):
         )
         self.sub = QLabel("")
         self.sub.setStyleSheet(f"color: {STEEL}; font-size: 10pt;")
-        left.addWidget(caption)
+        caption_row = QHBoxLayout()
+        caption_row.setSpacing(6)
+        caption_row.addWidget(caption)
+        info = InfoBadge()
+        info.set_text(TYPIFY_NOTE if show_rebar_note else "")
+        caption_row.addWidget(info, 0, Qt.AlignmentFlag.AlignVCenter)
+        caption_row.addStretch(1)
+        left.addLayout(caption_row)
         left.addWidget(self.big)
         left.addWidget(self.sub)
         stats.addLayout(left)
@@ -680,7 +689,8 @@ class TypingPage(QWidget):
         layout.addSpacing(6)
 
         self._has_outcome = False
-        self.result_card = _ResultCard()
+        self.result_card = _ResultCard(self._ctx.rebar is not None)
+
         self.result_card.setVisible(False)
         layout.addWidget(self.result_card)
 
@@ -914,7 +924,10 @@ class TypingPage(QWidget):
         fitness = best.fitness
 
         if isinstance(fitness, Fitness):
-            weight.set_value(f"{fitness.weight:,.1f}", "kg")
+            weight.set_value(
+                f"{fitness.weight:,.1f}", "kg",
+                info=rebar_note() if fitness.rebarWeight > 0 else "",
+            )
             goal = self._ctx.dcrGoal
             dcr.set_value(
                 f"{fitness.meanRatio:.3f}",
