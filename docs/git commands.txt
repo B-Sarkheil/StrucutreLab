@@ -3,7 +3,7 @@ cd "D:\Behnam\StrucutreLab"
 
 
 git add .
-git commit -m "Add rebar mass into weight calculations"
+git commit -m "Correct rebar weight calculation by dividing beam in 3 part."
 git push origin main
 
 

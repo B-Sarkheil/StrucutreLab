@@ -926,7 +926,7 @@ class TypingPage(QWidget):
         if isinstance(fitness, Fitness):
             weight.set_value(
                 f"{fitness.weight:,.1f}", "kg",
-                info=rebar_note() if fitness.rebarWeight > 0 else "",
+                info=rebar_note(fitness.rebarWeight) if fitness.rebarWeight > 0 else "",
             )
             goal = self._ctx.dcrGoal
             dcr.set_value(

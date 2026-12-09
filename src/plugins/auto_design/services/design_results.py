@@ -160,25 +160,26 @@ def read_concrete_beam_ratios(client: SapClient) -> dict[str, float]:
 class BeamRebarRow:
     """One design station of a concrete beam (areas in m2, per-length areas in m2/m)."""
 
+    location: float  # distance from the I end (m)
     topArea: float
     bottomArea: float
     shearAreaPerLength: float  # Av/s, all legs together
     torsionLongitudinalArea: float  # Al
-    torsionAreaPerLength: float  # At/s, one leg of the closed stirrup
+    torsionAreaPerLength: float  # At/s
     hasError: bool
+
 
 def read_concrete_beam_rebar(client: SapClient) -> dict[str, list[BeamRebarRow]]:
     """Frame -> design stations (rebar areas) of the concrete beams, for the rebar weight."""
 
     result: dict[str, list[BeamRebarRow]] = {}
 
-    for frame, _location, top, bottom, shear, tl, tt, error in client.concrete_beam_rebar_areas(ALL_GROUP):
+    for frame, location, top, bottom, shear, tl, tt, error in client.concrete_beam_rebar_areas(ALL_GROUP):
         result.setdefault(frame, []).append(
-            BeamRebarRow(top, bottom, shear, tl, tt, _has_message(error))
+            BeamRebarRow(location, top, bottom, shear, tl, tt, _has_message(error))
         )
 
     return result
-
 
 def read_design_ratios(client: SapClient) -> tuple[dict[str, float], frozenset[str]]:
     """(frame -> stress ratio of every designed frame, frames designed as concrete).

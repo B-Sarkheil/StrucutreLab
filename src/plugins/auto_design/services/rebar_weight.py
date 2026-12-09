@@ -8,9 +8,11 @@ The kind of a concrete section is decided by its definition in SAP2000
 
 * Column section: longitudinal bars (As) + ties / spiral, all from the section
   definition. Steel volume per metre of column is a constant of the section.
-* Beam section: SAP2000 divides a beam into design stations (normally three:
-  end I, middle, end J); every station counts for L / n of the length.
-  Area of the station = Top + Bottom + torsion longitudinal (simple sum).
+* Beam section: SAP2000 gives the required rebar at many stations. The beam is
+  divided into three equal parts (from end I); in each part the MAXIMUM of every
+  quantity (top, bottom, torsion longitudinal, Av/s, At/s) is taken, like the
+  required rebar SAP2000 shows on the model, and each part counts for L / 3.
+  Longitudinal area of a part = max Top + max Bottom + max torsion longitudinal (simple sum).
   Stirrups: Av/s x leg length (shear, all legs together) plus
   At/s x loop length (torsion, one leg of a closed stirrup).
   A beam with a design error message gets 0.
@@ -29,18 +31,21 @@ from src.core.sap_client import BeamRebar, ColumnRebar, SapClient
 logger = logging.getLogger(__name__)
 
 REBAR_DENSITY = 7850.0  # kg/m3
+THIRDS = 3
 
-_STATIONS_WARNED: set[int] = set()
+# At/s of SAP2000 is the area of ONE leg of the closed torsion stirrup (ACI): 1.0.
+# If the check against the SAP2000 design details shows that it is the sum of both
+# legs, set 0.5.
+TORSION_STIRRUP_FACTOR = 1.0
 
-
-def rebar_note() -> str:
+def rebar_note(rebar_weight: float) -> str:
     """Text of the "i" next to a weight that includes rebar."""
 
     return (
-        f"The weight includes the reinforcing steel (density {REBAR_DENSITY:.0f} kg/m³). "
+        f"The weight includes {rebar_weight:,.1f} kg of reinforcing steel "
+        f"(density {REBAR_DENSITY:.0f} kg/m³). "
         "Splices, hooks, bends and development lengths are not included."
     )
-
 
 TYPIFY_NOTE = (
     "The weight increase is computed from the section areas only. The rebar weight is not "
@@ -215,6 +220,28 @@ def read_rebar_model(
 # Weight of a member
 # ---------------------------------------------------------------------
 
+def _thirds(rows: list, length: float) -> list[list]:
+    """The design stations of a beam grouped in its three equal parts. A station
+    on a border belongs to both parts; a part without a station takes the
+    station nearest to its centre."""
+
+    tolerance = 1e-6 * max(length, 1.0)
+    parts: list[list] = []
+
+    for k in range(THIRDS):
+        low = k * length / THIRDS - tolerance
+        high = (k + 1) * length / THIRDS + tolerance
+        part = [row for row in rows if low <= row.location <= high]
+
+        if not part:
+            centre = (k + 0.5) * length / THIRDS
+            part = [min(rows, key=lambda row: abs(row.location - centre))]
+
+        parts.append(part)
+
+    return parts
+
+
 def rebar_weights_by_frame(
     model: RebarModel,
     genes: dict[str, str],
@@ -222,7 +249,7 @@ def rebar_weights_by_frame(
 ) -> dict[str, float]:
     """Frame -> weight of its rebar (kg) for the frames with a concrete section.
 
-    `genes` = frame -> section of the member. `beam_rows` = frame -> design rows
+    `genes` = frame -> section of the member. `beam_rows` = frame -> design stations
     (`design_results.BeamRebarRow`) of the beams of the analyzed model."""
 
     result: dict[str, float] = {}
@@ -245,22 +272,24 @@ def rebar_weights_by_frame(
             result[frame] = 0.0
             continue
 
-        if len(rows) != 3 and len(rows) not in _STATIONS_WARNED:
-            _STATIONS_WARNED.add(len(rows))
-            logger.warning(
-                "Rebar weight: a beam has %d design stations instead of 3 "
-                "(each station counts for 1/%d of the length)", len(rows), len(rows),
-            )
+        length = model.lengths[frame]
+        share = length / THIRDS
+        volume = 0.0
 
-        share = model.lengths[frame] / len(rows)
-        volume = sum(
-            (
-                row.topArea + row.bottomArea + row.torsionLongitudinalArea
-                + row.shearAreaPerLength * stirrup.legLength
-                + row.torsionAreaPerLength * stirrup.loopLength
-            ) * share
-            for row in rows
-        )
+        for part in _thirds(rows, length):
+            longitudinal = (
+                max(row.topArea for row in part)
+                + max(row.bottomArea for row in part)
+                + max(row.torsionLongitudinalArea for row in part)
+            )
+            shear = max(row.shearAreaPerLength for row in part) * stirrup.legLength
+            torsion = (
+                max(row.torsionAreaPerLength for row in part)
+                * TORSION_STIRRUP_FACTOR
+                * stirrup.loopLength
+            )
+            volume += (longitudinal + shear + torsion) * share
+
         result[frame] = volume * REBAR_DENSITY
 
     return result

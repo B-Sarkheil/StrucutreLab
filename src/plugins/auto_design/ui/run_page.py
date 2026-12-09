@@ -365,24 +365,23 @@ def _format_clock(milliseconds: int) -> str:
 
     return f"{seconds // 3600}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}"
 
+
 class _InfoPopup(QFrame):
-    """Small explanation window of an InfoBadge (no focus, closes with the mouse)."""
+    """Small explanation window of an InfoBadge (no focus). The background is
+    painted here, fully opaque, so nothing below shows through."""
 
     def __init__(self, parent: QWidget):
         super().__init__(parent, Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint)
 
-        self.setObjectName("infoPopup")
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setStyleSheet(
-            f"QFrame#infoPopup {{ background: {INK_DEEP}; border: 1px solid {CYAN};"
-            f" border-radius: 8px; }}"
-            f" QLabel {{ background: transparent; color: {PAPER}; font-size: 9pt; }}"
-        )
 
         self._label = QLabel("")
         self._label.setWordWrap(True)
         self._label.setFixedWidth(290)
+        self._label.setStyleSheet(
+            f"background: transparent; color: {PAPER}; font-size: 9pt; border: none;"
+        )
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 9, 12, 9)
@@ -391,20 +390,34 @@ class _InfoPopup(QFrame):
     def set_text(self, text: str) -> None:
         self._label.setText(text)
 
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        shape = QPainterPath()
+        shape.addRoundedRect(rect, 8, 8)
+
+        painter.fillPath(shape, QColor(INK_DEEP))
+        painter.setPen(QPen(QColor(CYAN), 1))
+        painter.drawPath(shape)
+
 
 class InfoBadge(QLabel):
     """Small round "i". While the mouse is over it a small window shows the
     explanation. Hidden while it has no text."""
 
+    SIZE = 13
+
     def __init__(self, parent: QWidget | None = None):
         super().__init__("i", parent)
 
-        self.setFixedSize(16, 16)
+        self.setFixedSize(self.SIZE, self.SIZE)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setCursor(Qt.CursorShape.WhatsThisCursor)
         self.setStyleSheet(
             f"QLabel {{ background: transparent; color: {CYAN}; border: 1px solid {CYAN};"
-            f" border-radius: 8px; font-size: 8pt; font-weight: 700; }}"
+            f" border-radius: 6px; font-size: 7pt; font-weight: 700; }}"
         )
 
         self._popup = _InfoPopup(self)
@@ -434,6 +447,7 @@ class InfoBadge(QLabel):
     def hideEvent(self, event):
         self._popup.hide()
         super().hideEvent(event)
+
 
 # ---------------------------------------------------------------------
 # Progress bar
@@ -1833,7 +1847,7 @@ class RunPage(QWidget):
             self._first_generation = stats.generation
 
         self.tile_generation.set_value(f"{stats.generation} / {self._total}", "generation")
-        self._rebar_note = rebar_note() if stats.bestRebarWeight > 0 else ""
+        self._rebar_note = rebar_note(stats.bestRebarWeight) if stats.bestRebarWeight > 0 else ""
         self.tile_best.set_value(f"{stats.bestWeight:,.1f}", WEIGHT_UNIT, info=self._rebar_note)
 
         first = self._first_best
