@@ -41,7 +41,6 @@ from src.core.sap_client import SapClient
 from src.plugins.auto_design.services.population import BEAM, CANTILEVER, COLUMN
 from src.plugins.auto_design.services.sap_tables import pick_field
 from src.plugins.auto_design.services.section_materials import SECTION_TABLE
-from src.plugins.auto_design.services.population import BEAM, CANTILEVER, COLUMN
 
 logger = logging.getLogger(__name__)
 

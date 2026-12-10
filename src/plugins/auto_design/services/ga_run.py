@@ -371,6 +371,7 @@ def _make_member(
 
     ctx.monitor.status(f"Generation {generation}: evaluating member {member} of {total}")
     individual = Individual(name, path, genes)
+    individual.ruleViolations = _rule_violations(ctx, genes)
     individual.fitness = _evaluate(ctx, path, genes)
     _member_done(ctx)
 
@@ -582,6 +583,13 @@ def _prepare_dna(ctx: GAContext) -> int:
 
     if not ctx.units:
         raise ValueError("Nothing to optimize: every frame is frozen.")
+
+    # Fail early: step 9 (three-point crossover) needs at least 3 genes
+    if ctx.params.genSize > 1 and len(ctx.units) < 3:
+        raise ValueError(
+            f"Three-point crossover needs at least 3 genes, but only {len(ctx.units)} are free "
+            f"({len(ctx.frozenFrames)} frozen frame(s) are not counted; linked frames count as one gene)."
+        )
 
     ctx.unitChoices = unit_options(ctx.units, options)
 

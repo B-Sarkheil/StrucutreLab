@@ -15,7 +15,8 @@ concrete design have run:
 Every reader of an ELEMENT constraint returns `frame -> ratio` (demand /
 capacity, 1.0 is the limit). Adding a new element constraint (for example
 beam deflection) means writing one more reader with this same shape and
-adding it to `ELEMENT_CONSTRAINTS` in `fitness.py`.
+merging it in `fitness_calculator` (`fitness.py`) with the other element
+readers (`governing_ratios`).
 
 The design combinations are never touched: the design uses the combos the
 user selected in the reference model.

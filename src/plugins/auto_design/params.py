@@ -50,7 +50,7 @@ class ConstraintParams:
     generalCoefficient: float = 1.0  # General Constraint Coefficient (Drift), > 0
     deflectionCombo: str = ""  # load combination of the deflection check
     updateSeismicLoads: bool = False  # update the seismic loads of every offspring model
-    columnWidthRule: bool = True  # columns at least as wide as the flange of their beams (step 8.0 / 9.1.6)
+    columnWidthRule: bool = False  # columns at least as wide as the flange of their beams (step 8.0 / 9.1.6)
     optimizeMaterial: str = OPTIMIZE_BOTH  # which Material Type is optimized (the other one is frozen)
     seismic: SeismicParams | None = None  # values of the seismic area; None = "Update Seismic Loads" is off
 
