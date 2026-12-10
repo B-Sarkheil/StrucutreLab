@@ -1,6 +1,6 @@
 """Auto Design - step 10 (last page): typing of the final member.
 
-Top: four tiles about the best member (weight, mean DCR, max DCR, change
+Top: five tiles about the best member (weight, cost, mean DCR, max DCR, change
 of weight against the best member of generation 1; the tiles are the 
 `StatTile` of the run page). Below: the table, drawn as one framed group 
 per type, in the order Column, Beam, Vertical Brace, Horizontal Brace,
@@ -918,6 +918,7 @@ class TypingPage(QWidget):
         tiles.setSpacing(12)
 
         weight = StatTile("Weight")
+        cost = StatTile("Cost")
         dcr = StatTile("Mean DCR")
         deflection = StatTile("Mean Deflection")
         change = StatTile("Weight vs generation 1")
@@ -929,6 +930,7 @@ class TypingPage(QWidget):
                 f"{fitness.weight:,.1f}", "kg",
                 info=rebar_note(fitness.rebarWeight) if fitness.rebarWeight > 0 else "",
             )
+            cost.set_value(f"{fitness.cost:,.0f}", "cost unit")
             goal = self._ctx.dcrGoal
             dcr.set_value(
                 f"{fitness.meanRatio:.3f}",
@@ -963,10 +965,10 @@ class TypingPage(QWidget):
                     f"{result.percent:+.2f} %", sub, CHANGE_COLORS[result.verdict]
                 )
         else:
-            for tile in (weight, dcr, deflection, change):
+            for tile in (weight, cost, dcr, deflection, change):
                 tile.set_value("–")
 
-        for tile in (weight, dcr, deflection, change):
+        for tile in (weight, cost, dcr, deflection, change):
             tiles.addWidget(tile, 1)
 
         return tiles

@@ -49,6 +49,8 @@ class GenerationStats:
     bestName: str = ""  # name of the best member, e.g. "Gen-6-1" (shown by the DCR / Deflection chart)
     cv: float = 0.0  # constraint violation of the best member (0 = feasible)
     bestRebarWeight: float = 0.0  # rebar part of bestWeight (0 = no concrete rebar)
+    bestCost: float = 0.0  # cost of the best structure (the GA objective)
+    meanCost: float = 0.0  # mean cost of the whole population
     
 
 

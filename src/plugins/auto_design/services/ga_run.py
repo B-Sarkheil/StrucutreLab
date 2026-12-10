@@ -40,7 +40,9 @@ from src.plugins.auto_design.services.model_geometry import (
     read_joint_coordinates,
     read_restrained_joints,
 )
-from src.plugins.auto_design.services.fitness import CvWeights, fitness_calculator, ranking_key, selection_key
+from src.plugins.auto_design.services.fitness import (
+    CostPrices, CvWeights, fitness_calculator, ranking_key, selection_key,
+)
 
 from src.plugins.auto_design.services.gene_groups import (
     build_units,
@@ -112,6 +114,7 @@ class GAContext:
     deflection: DeflectionSettings | None = None  # beam deflection constraint (step 8), None = off
     dcrGoal: float = 1.0  # DCR Goal of step 4.2 (stress ratios are divided by it)
     cvWeights: CvWeights = field(default_factory=CvWeights)  # w_e, w_d of step 4.2
+    prices: CostPrices = field(default_factory=CostPrices)  # price per kg of concrete, steel, rebar (step 4.2)
     offspring: list[Individual] = field(default_factory=list)  # children of the current iteration (9.1)
     generation: int = 1  # number of the generation in `population`
     rng: random.Random = field(default_factory=random.Random)
@@ -282,10 +285,19 @@ def _apply_constraint_settings(ctx: GAContext) -> None:
         element=constraints.elementCoefficient,
         globalWeights={"drift": constraints.generalCoefficient},
     )
+    ctx.prices = CostPrices(
+        concrete=constraints.concreteCost,
+        steel=constraints.steelCost,
+        rebar=constraints.rebarCost,
+    )
 
     logger.info(
         "Step 8.0 - Constraint settings: DCR goal=%.4g, w_e=%.4g, w_d(drift)=%.4g",
         ctx.dcrGoal, ctx.cvWeights.element, constraints.generalCoefficient,
+    )
+    logger.info(
+        "Step 8.0 - Cost prices: concrete=%.4g, steel=%.4g, rebar=%.4g",
+        ctx.prices.concrete, ctx.prices.steel, ctx.prices.rebar,
     )
 
 
@@ -314,6 +326,7 @@ def _evaluate(ctx: GAContext, path: Path, genes: dict[str, str]):
         flexure_ratios=ctx.params.directedMutationPercent > 0,
         rebar=ctx.rebar,
         genes=genes,
+        prices=ctx.prices,
     )
 
 
@@ -386,13 +399,16 @@ def _report_generation(ctx: GAContext, generation: int) -> None:
 
     weights = [m.fitness.weight for m in ctx.population]
     mean_weight = sum(weights) / len(weights)
+    costs = [m.fitness.cost for m in ctx.population]
+    mean_cost = sum(costs) / len(costs)
     designs = len({tuple(sorted(m.genes.items())) for m in ctx.population})
 
     logger.info(
         "Generation %d - Summary: members=%d, different designs=%d, best=%s, "
-        "weight min=%.1f, mean=%.1f, max=%.1f",
+        "weight min=%.1f, mean=%.1f, max=%.1f, cost min=%.1f, mean=%.1f, max=%.1f",
         generation, len(weights), designs, best.name,
         min(weights), mean_weight, max(weights),
+        min(costs), mean_cost, max(costs),
     )
 
     ctx.monitor.generation(
@@ -407,6 +423,8 @@ def _report_generation(ctx: GAContext, generation: int) -> None:
             bestName=best.name,
             cv=best.fitness.cv,
             bestRebarWeight=best.fitness.rebarWeight,
+            bestCost=best.fitness.cost,
+            meanCost=mean_cost,
         )
     )
 
@@ -1014,8 +1032,8 @@ def run_ga(ctx: GAContext) -> None:
 
     best = min(ctx.population, key=selection_key)
     logger.info(
-        "Run - Finished: best member=%s, W=%.6g, CV=%.6g, file=%s",
-        best.name, best.fitness.weight, best.fitness.cv, best.path,
+        "Run - Finished: best member=%s, cost=%.6g, W=%.6g, CV=%.6g, file=%s",
+        best.name, best.fitness.cost, best.fitness.weight, best.fitness.cv, best.path,
     )
     logger.info("=" * RUN_BANNER_WIDTH)
 

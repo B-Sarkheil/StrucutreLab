@@ -23,6 +23,11 @@ Collects the constraint settings of the run:
   when the option is checked and are emitted as `SeismicParams`
   (`ConstraintParams.seismic`; None = the option is off).
 
+The page has two framed areas: "Design" (the constraints above) and "Cost" (the
+price of 1 kg of concrete, steel and rebar: any money unit, only the proportion
+matters; the genetic algorithm minimizes the cost). The seismic option stays
+outside them, last on the page.
+
 Values are validated when Next is pressed; on success the page emits
 `next_requested` with a `ConstraintParams`. Back returns to the linked frames
 page. The page is created once per reference file, so typed values survive
@@ -49,6 +54,9 @@ from PySide6.QtWidgets import (
 
 from src.core.sap_client import SapClient
 from src.plugins.auto_design.params import (
+    DEFAULT_CONCRETE_COST,
+    DEFAULT_REBAR_COST,
+    DEFAULT_STEEL_COST,
     OPTIMIZE_BOTH,
     OPTIMIZE_CONCRETE,
     OPTIMIZE_STEEL,
@@ -62,7 +70,7 @@ from src.plugins.auto_design.ui.fields import (
     parse_float,
     parse_int,
 )
-from src.ui.theme import CYAN, DANGER, FONT_TITLE, INK_DEEP, INK_HI, INK_RAISED, PAPER, RULE_HI, STEEL
+from src.ui.theme import AMBER, CYAN, DANGER, FONT_TITLE, INK_DEEP, INK_HI, INK_RAISED, PAPER, RULE_HI, STEEL
 from src.ui.widgets import arrow_icon
 
 logger = logging.getLogger(__name__)
@@ -70,8 +78,26 @@ logger = logging.getLogger(__name__)
 DEFAULT_DEFLECTION_DIVISOR = "300"
 
 PAGE_STYLE = f"""
-    QWidget#deflectionComboBlock {{
-        background: {INK_RAISED};
+    QWidget#areaBlock {{
+        background: {INK_DEEP};
+    }}
+    QGroupBox#designArea, QGroupBox#costArea {{
+        background: {INK_DEEP};
+        border: 1px solid {RULE_HI};
+        border-radius: 10px;
+        margin-top: 12px;
+        padding-top: 8px;
+    }}
+    QGroupBox#designArea {{
+        border-left: 3px solid {CYAN};
+    }}
+    QGroupBox#costArea {{
+        border-left: 3px solid {AMBER};
+    }}
+    QLabel#costHint {{
+        background: transparent;
+        color: {STEEL};
+        font-size: 9.5pt;
     }}
     QLabel#statusText {{
         background: transparent;
@@ -221,7 +247,7 @@ class ConstraintSettingsPage(QWidget):
         # First field of the page; the grid below has the same two columns, so
         # the combo box has the width of one field.
         optimize_block = QWidget()
-        optimize_block.setObjectName("deflectionComboBlock")
+        optimize_block.setObjectName("areaBlock")
         optimize_layout = QVBoxLayout(optimize_block)
         optimize_layout.setContentsMargins(0, 0, 0, 0)
         optimize_layout.setSpacing(4)
@@ -247,8 +273,16 @@ class ConstraintSettingsPage(QWidget):
         optimize_row.setColumnStretch(1, 1)
         optimize_row.addWidget(optimize_block, 0, 0)
 
-        card_layout.addLayout(optimize_row)
-        card_layout.addSpacing(16)
+        # "Design" area: every constraint of the model (the seismic option stays outside)
+        self.designArea = QGroupBox("Design")
+        self.designArea.setObjectName("designArea")
+
+        design_layout = QVBoxLayout(self.designArea)
+        design_layout.setContentsMargins(18, 14, 18, 8)
+        design_layout.setSpacing(0)
+
+        design_layout.addLayout(optimize_row)
+        design_layout.addSpacing(16)
 
         grid = QGridLayout()
         grid.setHorizontalSpacing(24)
@@ -285,12 +319,12 @@ class ConstraintSettingsPage(QWidget):
         grid.addWidget(self.elementCoefficient, 1, 0)
         grid.addWidget(self.generalCoefficient, 1, 1)
 
-        card_layout.addLayout(grid)
-        card_layout.addSpacing(8)
+        design_layout.addLayout(grid)
+        design_layout.addSpacing(8)
 
         # Deflection combination: keep this block within the first grid column.
         combo_block = QWidget()
-        combo_block.setObjectName("deflectionComboBlock")
+        combo_block.setObjectName("areaBlock")
         combo_block_layout = QVBoxLayout(combo_block)
         combo_block_layout.setContentsMargins(0, 0, 0, 0)
         combo_block_layout.setSpacing(4)
@@ -321,7 +355,7 @@ class ConstraintSettingsPage(QWidget):
 
         grid.addWidget(combo_block, 2, 0)
 
-        card_layout.addSpacing(16)
+        design_layout.addSpacing(16)
         # Column width / height rule (above the seismic option, so the seismic
         # area always has room below the last check box)
         self.columnWidthRule = FancyCheckBox("Always select columns with higher width/height against beams")
@@ -331,9 +365,13 @@ class ConstraintSettingsPage(QWidget):
             "flange width of the connected beams. Beam options wider than every allowed "
             "column section are removed, and the columns of every child are repaired."
         )
-        card_layout.addWidget(self.columnWidthRule, 0, Qt.AlignmentFlag.AlignLeft)
+        design_layout.addWidget(self.columnWidthRule, 0, Qt.AlignmentFlag.AlignLeft)
+        design_layout.addSpacing(8)
 
-        card_layout.addSpacing(10)
+        card_layout.addWidget(self.designArea)
+        card_layout.addSpacing(14)
+        card_layout.addWidget(self._build_cost_area())
+        card_layout.addSpacing(16)
 
         self.updateSeismicLoads = FancyCheckBox("Update Seismic Loads for Each Offspring")
         self.updateSeismicLoads.setChecked(False)
@@ -458,6 +496,9 @@ class ConstraintSettingsPage(QWidget):
             self.deflectionDivisor,
             self.elementCoefficient,
             self.generalCoefficient,
+            self.concreteCost,
+            self.steelCost,
+            self.rebarCost,
             self.seismicModalRatio,
             self.seismicRx,
             self.seismicRy,
@@ -474,6 +515,53 @@ class ConstraintSettingsPage(QWidget):
     # -----------------------------------------------------------------
     # Small builders
     # -----------------------------------------------------------------
+
+    def _build_cost_area(self) -> QGroupBox:
+        """"Cost" area: the three prices that turn the weights into the cost
+        that the genetic algorithm minimizes."""
+
+        area = QGroupBox("Cost")
+        area.setObjectName("costArea")
+
+        layout = QVBoxLayout(area)
+        layout.setContentsMargins(18, 14, 18, 8)
+        layout.setSpacing(0)
+
+        hint = QLabel(
+            "Any money unit, just proportion is important. "
+            "Cost of a model = concrete weight × concrete price + steel weight × steel price "
+            "+ rebar weight × rebar price. The genetic algorithm minimizes this cost."
+        )
+        hint.setObjectName("costHint")
+        hint.setWordWrap(True)
+
+        self.concreteCost = Field(
+            "Concrete: material, construction and execution cost of 1 kg", "Price per kg"
+        )
+        self.steelCost = Field(
+            "Steel: material, fabrication and erection cost of 1 kg", "Price per kg"
+        )
+        self.rebarCost = Field(
+            "Rebar: material, bar bending and placing cost of 1 kg", "Price per kg"
+        )
+
+        self.concreteCost.edit.setText(f"{DEFAULT_CONCRETE_COST:g}")
+        self.steelCost.edit.setText(f"{DEFAULT_STEEL_COST:g}")
+        self.rebarCost.edit.setText(f"{DEFAULT_REBAR_COST:g}")
+
+        row = QGridLayout()
+        row.setHorizontalSpacing(20)
+        row.setVerticalSpacing(0)
+
+        for column, field in enumerate((self.concreteCost, self.steelCost, self.rebarCost)):
+            row.setColumnStretch(column, 1)
+            row.addWidget(field, 0, column)
+
+        layout.addWidget(hint)
+        layout.addSpacing(10)
+        layout.addLayout(row)
+
+        return area
 
     @staticmethod
     def _make_combo() -> QComboBox:
@@ -695,6 +783,9 @@ class ConstraintSettingsPage(QWidget):
         divisor = parse_int(self.deflectionDivisor)
         element = parse_float(self.elementCoefficient)
         general = parse_float(self.generalCoefficient)
+        concrete_cost = parse_float(self.concreteCost)
+        steel_cost = parse_float(self.steelCost)
+        rebar_cost = parse_float(self.rebarCost)
         combo = self.combo.currentData()
 
         if combo is None:
@@ -707,7 +798,10 @@ class ConstraintSettingsPage(QWidget):
             seismic = self._read_seismic()
             seismic_ok = seismic is not None
 
-        if None in (dcr_goal, divisor, element, general, combo) or not seismic_ok:
+        if (
+            None in (dcr_goal, divisor, element, general, concrete_cost, steel_cost, rebar_cost, combo)
+            or not seismic_ok
+        ):
             return
 
         self.next_requested.emit(
@@ -720,6 +814,9 @@ class ConstraintSettingsPage(QWidget):
                 updateSeismicLoads=self.updateSeismicLoads.isChecked(),
                 columnWidthRule=self.columnWidthRule.isChecked(),
                 optimizeMaterial=str(self.optimizeCombo.currentData()),
+                concreteCost=concrete_cost,
+                steelCost=steel_cost,
+                rebarCost=rebar_cost,
                 seismic=seismic,
             )
         )

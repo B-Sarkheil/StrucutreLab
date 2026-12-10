@@ -19,6 +19,11 @@ OPTIMIZE_BOTH = "both"  # steel and concrete sections are optimized
 OPTIMIZE_STEEL = "steel"  # only steel sections; concrete frames keep their reference section
 OPTIMIZE_CONCRETE = "concrete"  # only concrete sections; steel frames keep their reference section
 
+# Default prices per kg (any money unit: only the proportion between them matters).
+DEFAULT_CONCRETE_COST = 1.0
+DEFAULT_STEEL_COST = 15.0
+DEFAULT_REBAR_COST = 12.0
+
 
 @dataclass(frozen=True)
 class SeismicParams:
@@ -52,6 +57,9 @@ class ConstraintParams:
     updateSeismicLoads: bool = False  # update the seismic loads of every offspring model
     columnWidthRule: bool = False  # columns at least as wide as the flange of their beams (step 8.0 / 9.1.6)
     optimizeMaterial: str = OPTIMIZE_BOTH  # which Material Type is optimized (the other one is frozen)
+    concreteCost: float = DEFAULT_CONCRETE_COST  # cost of 1 kg of concrete (material, construction, execution), > 0
+    steelCost: float = DEFAULT_STEEL_COST  # cost of 1 kg of steel (material, fabrication, erection), > 0
+    rebarCost: float = DEFAULT_REBAR_COST  # cost of 1 kg of rebar (material, bending, placing), > 0
     seismic: SeismicParams | None = None  # values of the seismic area; None = "Update Seismic Loads" is off
 
 

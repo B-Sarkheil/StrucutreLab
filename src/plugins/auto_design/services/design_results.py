@@ -28,6 +28,7 @@ import logging
 from dataclasses import dataclass
 from src.core.sap_client import SapClient, SapError
 from src.plugins.auto_design.services.sap_tables import pick_field
+from src.plugins.auto_design.services.section_materials import MATERIAL_TABLE
 
 logger = logging.getLogger(__name__)
 
@@ -62,29 +63,66 @@ def _keep_max(result: dict[str, float], frame: str, ratio: float) -> None:
 # Weight
 # ---------------------------------------------------------------------
 
-def read_total_weight(client: SapClient) -> float:
-    """Sum of the `TotalWeight` column of `Material List 1 - By Object Type`
-    (in the present units of the model: kgf-m-C, so kg; see
-    SapClient.open_model)."""
+MATERIAL_TYPE_STEEL = "steel"
+MATERIAL_TYPE_CONCRETE = "concrete"
+
+
+def read_weights_by_material_type(client: SapClient) -> dict[str, float]:
+    """Weight (kg) of the structure by Material Type: {"steel": .., "concrete": ..}.
+
+    The `TotalWeight` column of `Material List 1 - By Object Type` is summed per
+    `Material`. That column holds the NAME of the material, so its Material Type
+    comes from `Material Properties 01 - General` (the same way as step 5). Frames
+    and areas are both counted (the table has no rebar). A material that is
+    neither Steel nor Concrete and has a weight stops the run: it cannot be priced.
+    (in the present units of the model: kgf-m-C, so kg; see SapClient.open_model)."""
 
     rows = client.read_table(WEIGHT_TABLE)
 
     if not rows:
         raise SapError(f"Table '{WEIGHT_TABLE}' is empty.")
 
-    total = 0.0
+    type_of = {
+        pick_field(r, "Material", MATERIAL_TABLE): pick_field(r, "Type", MATERIAL_TABLE)
+        for r in client.read_table(MATERIAL_TABLE)
+    }
+    result = {MATERIAL_TYPE_STEEL: 0.0, MATERIAL_TYPE_CONCRETE: 0.0}
+    unsupported: dict[str, str] = {}
 
     for row in rows:
         text = pick_field(row, "TotalWeight", WEIGHT_TABLE).replace(",", ".")
 
         try:
-            total += float(text)
+            weight = float(text)
         except ValueError:
             raise SapError(
                 f"Table '{WEIGHT_TABLE}': '{text}' in field 'TotalWeight' is not a number."
             ) from None
 
-    return total
+        material = pick_field(row, "Material", WEIGHT_TABLE)
+        kind = type_of.get(material, "")
+
+        if kind.lower() in result:
+            result[kind.lower()] += weight
+        elif weight != 0.0:
+            unsupported[material] = kind or "unknown"
+
+    if unsupported:
+        shown = ", ".join(f"'{name}' ({kind})" for name, kind in list(unsupported.items())[:10])
+        more = " ..." if len(unsupported) > 10 else ""
+        raise SapError(
+            "Cost: the model uses material(s) whose Material Type is neither Steel nor "
+            f"Concrete: {shown}{more}. Only steel and concrete can be priced."
+        )
+
+    return result
+
+
+def read_total_weight(client: SapClient) -> float:
+    """Sum of the `TotalWeight` column of `Material List 1 - By Object Type`
+    (kg in kgf-m-C). See `read_weights_by_material_type`."""
+
+    return sum(read_weights_by_material_type(client).values())
 
 
 # ---------------------------------------------------------------------

@@ -25,8 +25,17 @@ To add a constraint:
   `f(sap) -> [ratio, ...]`, add it to `GLOBAL_CONSTRAINTS` under a name and
   give that name a weight in `CvWeights.globalWeights`.
 
+Cost (the objective of the GA): from the weight by Material Type and the
+prices of step 4.2,
+
+    cost = W_steel * price_steel + W_concrete * price_concrete + W_rebar * price_rebar
+
+W_steel and W_concrete come from the SAP2000 material list (frames and areas,
+by the Material Type of each material), W_rebar from `rebar_weight.py`. The
+weight W stays (it is shown), but the ranking uses the cost.
+
 Ranking (`ranking_key`): members with CV <= CV_EPSILON are feasible and come
-first, ordered by W (lighter is better); the others come after them, ordered
+first, ordered by cost (cheaper is better); the others come after them, ordered
 by CV (smaller is better). A smaller key is a better member.
 """
 from __future__ import annotations
@@ -38,6 +47,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from src.core.sap_client import SapClient, SapError
+from src.plugins.auto_design.params import (
+    DEFAULT_CONCRETE_COST,
+    DEFAULT_REBAR_COST,
+    DEFAULT_STEEL_COST,
+)
 from src.plugins.auto_design.services.deflection import (
     DeflectionSettings,
     read_deflection_ratios,
@@ -46,7 +60,9 @@ from src.plugins.auto_design.services.design_results import (
     read_concrete_beam_rebar,
     read_design_ratios,
     read_steel_flexure_ratios,
-    read_total_weight,
+    read_weights_by_material_type,
+    MATERIAL_TYPE_CONCRETE,
+    MATERIAL_TYPE_STEEL,
 )
 from src.plugins.auto_design.services.rebar_weight import RebarModel, rebar_weights_by_frame
 
@@ -71,6 +87,15 @@ class CvWeights:
 
 
 @dataclass(frozen=True)
+class CostPrices:
+    """Prices of 1 kg (any money unit: only the proportion matters), step 4.2."""
+
+    concrete: float = DEFAULT_CONCRETE_COST
+    steel: float = DEFAULT_STEEL_COST
+    rebar: float = DEFAULT_REBAR_COST
+
+
+@dataclass(frozen=True)
 class Fitness:
     """Result of `fitness_calculator`."""
 
@@ -92,7 +117,10 @@ class Fitness:
     concreteFrames: frozenset[str] = field(default_factory=frozenset)  # frames designed as concrete (no detail ratios)
     sapWeight: float = 0.0  # weight from SAP2000 (Material List); no rebar
     rebarWeight: float = 0.0  # weight of the reinforcing steel (rebar_weight.py)
-    rebarWeights: dict[str, float] = field(default_factory=dict)  # frame -> rebar weight (for the cost later)
+    rebarWeights: dict[str, float] = field(default_factory=dict)  # frame -> rebar weight
+    steelWeight: float = 0.0  # weight of the steel materials (SAP2000 material list)
+    concreteWeight: float = 0.0  # weight of the concrete materials (SAP2000 material list; no rebar)
+    cost: float = 0.0  # steelWeight * steel price + concreteWeight * concrete price + rebarWeight * rebar price
 
 
 
@@ -156,6 +184,7 @@ def fitness_calculator(
     flexure_ratios: bool = False,
     rebar: RebarModel | None = None,
     genes: dict[str, str] | None = None,
+    prices: CostPrices | None = None,
 ) -> Fitness:
     """Evaluate the SAP2000 model at `sap_path` (it is the open model, already saved).
 
@@ -164,7 +193,8 @@ def fitness_calculator(
     `deflection` the beams also get a deflection ratio (the output stations
     of the beams are set first; this needs the model unlocked). With
     `flexure_ratios` the major flexure, minor flexure and axial ratios of the
-    steel frames are read too (needed by the directed mutation).
+    steel frames are read too (needed by the directed mutation). With `prices`
+    the cost of the model is calculated from the weights (default prices when None).
     """
 
     weights = weights or CvWeights()
@@ -186,7 +216,10 @@ def fitness_calculator(
     if not sap.run_concrete_design():
         logger.warning("Fitness: concrete design returned an error code (file=%s)", sap_path)
 
-    sap_weight = read_total_weight(sap)
+    weights_by_type = read_weights_by_material_type(sap)
+    sap_weight = sum(weights_by_type.values())
+    steel_weight = weights_by_type.get(MATERIAL_TYPE_STEEL, 0.0)
+    concrete_weight = weights_by_type.get(MATERIAL_TYPE_CONCRETE, 0.0)
     rebar_weights: dict[str, float] = {}
 
     if rebar is not None:
@@ -198,6 +231,13 @@ def fitness_calculator(
 
     rebar_weight = sum(rebar_weights.values())
     weight = sap_weight + rebar_weight
+
+    prices = prices or CostPrices()
+    cost = (
+        steel_weight * prices.steel
+        + concrete_weight * prices.concrete
+        + rebar_weight * prices.rebar
+    )
 
     stress_ratios, concrete_frames = read_design_ratios(sap)
     deflection_ratios = read_deflection_ratios(sap, deflection) if use_deflection else {}
@@ -215,8 +255,8 @@ def fitness_calculator(
 
     cv, element_violation, global_violations = compute_cv(element_ratios, global_ratios, weights)
 
-    if not (math.isfinite(weight) and math.isfinite(cv)):
-        raise SapError(f"Weight or CV is not a finite number (W={weight}, CV={cv}).")
+    if not (math.isfinite(weight) and math.isfinite(cv) and math.isfinite(cost)):
+        raise SapError(f"Weight, cost or CV is not a finite number (W={weight}, cost={cost}, CV={cv}).")
 
     stress = list(stress_ratios.values())
     bending = list(deflection_ratios.values())
@@ -241,13 +281,16 @@ def fitness_calculator(
         sapWeight=sap_weight,
         rebarWeight=rebar_weight,
         rebarWeights=rebar_weights,
+        steelWeight=steel_weight,
+        concreteWeight=concrete_weight,
+        cost=cost,
     )
 
     sap.save_model_as(sap_path)  # keep the analysis and design results in the file
 
     logger.info(
-            "Fitness: file=%s, W=%.6g (SAP=%.6g, rebar=%.6g), CV=%.6g, max stress=%.3f, max deflection=%.3f",
-            Path(sap_path).name, fitness.weight, sap_weight, rebar_weight,
+            "Fitness: file=%s, cost=%.6g, W=%.6g (SAP=%.6g, rebar=%.6g), CV=%.6g, max stress=%.3f, max deflection=%.3f",
+            Path(sap_path).name, fitness.cost, fitness.weight, sap_weight, rebar_weight,
             fitness.cv, fitness.maxRatio, fitness.maxDeflection,
         )
 
@@ -266,7 +309,7 @@ def is_feasible(fitness: Fitness, epsilon: float = CV_EPSILON) -> bool:
 def ranking_key(fitness: object | None, epsilon: float = CV_EPSILON) -> tuple[int, float]:
     """Sort key: a SMALLER key is a BETTER member.
 
-    (0, W) for a feasible member (CV <= epsilon), (1, CV) for the others,
+    (0, cost) for a feasible member (CV <= epsilon), (1, CV) for the others,
     so every feasible member is ahead of every infeasible one.
     """
 
@@ -276,7 +319,7 @@ def ranking_key(fitness: object | None, epsilon: float = CV_EPSILON) -> tuple[in
         )
 
     if is_feasible(fitness, epsilon):
-        return (0, fitness.weight)
+        return (0, fitness.cost)
 
     return (1, fitness.cv)
 
