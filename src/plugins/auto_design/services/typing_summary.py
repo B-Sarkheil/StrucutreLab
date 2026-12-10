@@ -42,14 +42,16 @@ def _natural_key(name: str) -> list:
 
 
 def sections_by_role(
-    genes: dict[str, str], roles: dict[str, str]
+    genes: dict[str, str], roles: dict[str, str], frozen: frozenset[str] = frozenset()
 ) -> dict[str, list[tuple[str, int]]]:
-    """role -> [(section, number of frames), ...] sorted by section name.
-    Every role of `TYPING_ORDER` is present (an empty list when unused)."""
+    """... Frozen frames are not listed (their section never changes)."""
 
     counters: dict[str, Counter] = {role: Counter() for role in TYPING_ORDER}
 
     for frame, section in genes.items():
+        if frame in frozen:
+            continue
+
         counters[roles[frame]][section] += 1
 
     return {

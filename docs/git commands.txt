@@ -3,7 +3,7 @@ cd "D:\Behnam\StrucutreLab"
 
 
 git add .
-git commit -m "Correct rebar weight calculation by dividing beam in 3 part."
+git commit -m "Add a constraint setting to provide optimization just by one material type"
 git push origin main
 
 

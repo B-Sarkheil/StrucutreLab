@@ -13,8 +13,11 @@ step 4.3) are kept by the wizard as `AutoDesignWizard.constraints`
 (`ConstraintParams`).
 """
 from __future__ import annotations
-
 from dataclasses import dataclass
+
+OPTIMIZE_BOTH = "both"  # steel and concrete sections are optimized
+OPTIMIZE_STEEL = "steel"  # only steel sections; concrete frames keep their reference section
+OPTIMIZE_CONCRETE = "concrete"  # only concrete sections; steel frames keep their reference section
 
 
 @dataclass(frozen=True)
@@ -48,6 +51,7 @@ class ConstraintParams:
     deflectionCombo: str = ""  # load combination of the deflection check
     updateSeismicLoads: bool = False  # update the seismic loads of every offspring model
     columnWidthRule: bool = True  # columns at least as wide as the flange of their beams (step 8.0 / 9.1.6)
+    optimizeMaterial: str = OPTIMIZE_BOTH  # which Material Type is optimized (the other one is frozen)
     seismic: SeismicParams | None = None  # values of the seismic area; None = "Update Seismic Loads" is off
 
 

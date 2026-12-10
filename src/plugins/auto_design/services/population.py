@@ -15,7 +15,11 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from src.plugins.auto_design.params import SectionPermission
+from src.plugins.auto_design.params import (
+    OPTIMIZE_CONCRETE,
+    OPTIMIZE_STEEL,
+    SectionPermission,
+)
 
 COLUMN = "column"
 BEAM = "beam"
@@ -203,6 +207,31 @@ def classify_frames(
             roles[frame] = CANTILEVER
 
     return roles
+
+def frozen_frames(
+    frameSections: dict[str, str],
+    sections: list[SectionPermission],
+    optimize: str,
+) -> frozenset[str]:
+    """Frames that keep their reference section (step 8.0).
+
+    `optimize` = OPTIMIZE_STEEL freezes the concrete frames, OPTIMIZE_CONCRETE
+    freezes the steel frames; anything else freezes nothing. The Material Type
+    of a frame is the one of its reference section; a frame whose section has
+    no Material Type, or another type, is never frozen."""
+
+    frozen_type = {OPTIMIZE_STEEL: "concrete", OPTIMIZE_CONCRETE: "steel"}.get(optimize)
+
+    if frozen_type is None:
+        return frozenset()
+
+    material_of = {s.name: s.materialType.lower() for s in sections}
+
+    return frozenset(
+        frame for frame, section in frameSections.items()
+        if material_of.get(section, "") == frozen_type
+    )
+
 
 def build_gene_options(
     frameSections: dict[str, str],

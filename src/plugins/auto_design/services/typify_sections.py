@@ -140,7 +140,6 @@ class TypifyOutcome:
     increasePercent: float  # of the weight of the frames
     changedFrames: int  # frames whose section is different now
 
-
 def typify_member(
     genes: dict[str, str],
     roles: dict[str, str],
@@ -148,6 +147,7 @@ def typify_member(
     areas: dict[str, float],
     materials: dict[str, str],
     lengths: dict[str, float],
+    frozen: frozenset[str] = frozenset(),
 ) -> TypifyOutcome:
     """Typify every role of one member separately.
 
@@ -157,14 +157,17 @@ def typify_member(
     areas     : section -> cross-section area
     materials : section -> material type (sections of different materials are never merged)
     lengths   : frame -> length (same length unit for all frames)
+    frozen    : frames that keep their section; they are left out of every
+                group and of the weight figures
     """
+    free = {frame: section for frame, section in genes.items() if frame not in frozen}
     problems = []
 
-    no_area = sorted({s for s in genes.values() if s not in areas})
+    no_area = sorted({s for s in free.values() if s not in areas})
     if no_area:
         problems.append("no area found for the section(s): " + ", ".join(no_area))
 
-    no_length = sorted(f for f in genes if f not in lengths)
+    no_length = sorted(f for f in free if f not in lengths)
     if no_length:
         shown = ", ".join(no_length[:10])
         problems.append(f"no length for {len(no_length)} frame(s): {shown}")
@@ -175,11 +178,11 @@ def typify_member(
     by_role: dict[str, dict] = {}
     extra = original = 0.0
 
-    for role in dict.fromkeys(roles[f] for f in genes):
+    for role in dict.fromkeys(roles[f] for f in free):
         wanted = counts.get(role, 0)
         rows = [
             (section, areas[section], lengths[frame], materials.get(section, ""))
-            for frame, section in genes.items()
+            for frame, section in free.items()
             if roles[frame] == role
         ]
 
@@ -192,7 +195,11 @@ def typify_member(
         original += result["original_volume"]
 
     new_genes = {
-        frame: by_role[roles[frame]]["mapping"][section] if roles[frame] in by_role else section
+        frame: (
+            section
+            if frame in frozen or roles[frame] not in by_role
+            else by_role[roles[frame]]["mapping"][section]
+        )
         for frame, section in genes.items()
     }
 

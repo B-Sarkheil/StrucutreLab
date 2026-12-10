@@ -28,7 +28,9 @@ from collections import Counter
 from dataclasses import dataclass, field, replace
 
 from src.core.sap_client import SapClient
-from src.plugins.auto_design.params import AutoDesignParams, ConstraintParams, SectionPermission
+from src.plugins.auto_design.params import (
+    OPTIMIZE_BOTH, AutoDesignParams, ConstraintParams, SectionPermission,
+)
 from src.plugins.auto_design.services.run_monitor import GenerationStats, RunMonitor
 from src.plugins.auto_design.services.section_materials import read_material_types
 from src.plugins.auto_design.services.section_areas import read_section_areas
@@ -67,6 +69,7 @@ from src.plugins.auto_design.services.population import (
     build_gene_options,
     free_ends,
     member_name,
+    frozen_frames,
 )
 from src.plugins.auto_design.services.genetic_operators import crossover_swaps
 from src.plugins.auto_design.services.mutation import mutate_child
@@ -118,6 +121,7 @@ class GAContext:
     unitChoices: list[list[str]] = field(default_factory=list)  # allowed sections of every unit (step 8)
     unitOrders: dict[str, list[list[str]]] = field(default_factory=dict)  # kind -> strong->weak list per unit (step 8)
     columnRule: ColumnRule | None = None  # column width / height rule (step 8.0), None = off
+    frozenFrames: frozenset[str] = frozenset()  # frames that keep their reference section (step 8.0)
     rebar: RebarModel | None = None  # rebar weight data (step 8.0), None = no concrete section
 
 
@@ -413,11 +417,16 @@ def _apply_column_rule(ctx: GAContext, options: dict[str, list[str]]) -> dict[st
     column_sections = [s.name for s in ctx.sections if s.allowedForColumn]
     options, removed = prune_beam_options(options, ctx.frameRoles, dims, column_sections)
 
+    # frozen columns are outside the rule (their section cannot change)
+    roles = {
+        f: r for f, r in ctx.frameRoles.items()
+        if not (r == COLUMN and f in ctx.frozenFrames)
+    }
     links = build_column_links(
-        ctx.frameRoles, ctx.frameConnectivity, ctx.jointCoordinates, ctx.sap.frame_local_axes
+        roles, ctx.frameConnectivity, ctx.jointCoordinates, ctx.sap.frame_local_axes
     )
     ctx.columnRule = ColumnRule(
-        columns=frozenset(f for f, role in ctx.frameRoles.items() if role == COLUMN),
+        columns=frozenset(f for f, role in roles.items() if role == COLUMN),
         links=links,
         dims=dims,
         areas=read_section_areas(ctx.sap),
@@ -430,6 +439,18 @@ def _apply_column_rule(ctx: GAContext, options: dict[str, list[str]]) -> dict[st
     )
 
     return options
+
+def _complete_genes(ctx: GAContext, genes: dict[str, str]) -> dict[str, str]:
+    """Genes of every frame, in the order of the reference model: the units give
+    the section of the free frames, the frozen frames keep their reference section."""
+
+    if not ctx.frozenFrames:
+        return genes
+
+    return {
+        frame: ctx.frameSections[frame] if frame in ctx.frozenFrames else genes[frame]
+        for frame in ctx.frameSections
+    }
 
 
 def _rule_violations(ctx: GAContext, genes: dict[str, str]) -> int:
@@ -537,11 +558,17 @@ def _prepare_dna(ctx: GAContext) -> int:
     ctx.deflection = _deflection_settings(ctx)
     _apply_constraint_settings(ctx)
 
-    # Allowed sections do not change between members: compute once, before
-    # any folder is created, so a problem stops the run at the start.
+    # Frozen frames: the Material Type that is not optimized (step 4.2). They get no
+    # gene, so they keep their reference section in every member.
+    optimize = ctx.constraints.optimizeMaterial if ctx.constraints is not None else OPTIMIZE_BOTH
+    ctx.frozenFrames = frozen_frames(ctx.frameSections, ctx.sections, optimize)
+    free_frames = [f for f in ctx.frameSections if f not in ctx.frozenFrames]
+
     ctx.monitor.status("Preparing the allowed sections of every frame")
 
-    options = build_gene_options(ctx.frameSections, ctx.frameRoles, ctx.sections)
+    options = build_gene_options(
+        {f: ctx.frameSections[f] for f in free_frames}, ctx.frameRoles, ctx.sections
+    )
 
     ctx.columnRule = None
 
@@ -549,10 +576,33 @@ def _prepare_dna(ctx: GAContext) -> int:
         ctx.monitor.status("Step 8.0: preparing the column width / height rule")
         options = _apply_column_rule(ctx, options)
 
-    # The DNA: one unit per group of linked frames, one per other frame.
-    ctx.units = build_units(ctx.frameSections, ctx.frameLinks)
+    # The DNA: one unit per group of linked free frames, one per other free frame.
+    # `normalize_links` drops the frozen frames from the groups.
+    ctx.units = build_units(free_frames, ctx.frameLinks)
+
+    if not ctx.units:
+        raise ValueError("Nothing to optimize: every frame is frozen.")
+
     ctx.unitChoices = unit_options(ctx.units, options)
 
+    if ctx.frozenFrames:
+        in_groups = [g for g in ctx.frameLinks if any(f in ctx.frozenFrames for f in g)]
+
+        if in_groups:
+            logger.warning(
+                "Step 8.0 - Frozen frames removed from linked groups: groups affected=%d, frames removed=%d",
+                len(in_groups),
+                sum(f in ctx.frozenFrames for g in in_groups for f in g),
+            )
+
+        logger.info(
+            "Step 8.0 - Frozen sections: optimize=%s, frozen frames=%d, free frames=%d",
+            optimize, len(ctx.frozenFrames), len(free_frames),
+        )
+        ctx.monitor.status(
+            f"Frozen sections: {len(ctx.frozenFrames)} of {len(ctx.frameSections)} "
+            "frames keep their reference section"
+        )
     rebar_areas = _read_column_rebar(ctx)  # stops the run for a column section set to Design
     
     ctx.rebar = _prepare_rebar_weight(ctx)
@@ -646,7 +696,7 @@ def step8_initial_population(ctx: GAContext) -> None:
 
         # 8.2.1  a random allowed section for every unit, 8.2.2 Save As,
         # 8.2.3  fitness of the new model
-        genes = random_unit_genes(ctx.units, unit_choices, ctx.rng)
+        genes = _complete_genes(ctx, random_unit_genes(ctx.units, unit_choices, ctx.rng))
         ctx.population.append(_make_member(ctx, 1, member, total, genes))
 
     logger.info(
@@ -694,6 +744,7 @@ def step8_resume_population(ctx: GAContext) -> None:
     ctx.population = []
     ctx.generation = 1
 
+    frozen_differs: list[str] = []
     for position, (source_name, source) in enumerate(models, start=1):
         _pause_point(ctx, f"Generation 1, before model {position} of {count}")
         name = member_name(1, position)
@@ -717,6 +768,8 @@ def step8_resume_population(ctx: GAContext) -> None:
             )
 
         genes = {frame: found[frame] for frame in ctx.frameSections}  # reference frame order
+        if any(genes[f] != ctx.frameSections[f] for f in ctx.frozenFrames):
+            frozen_differs.append(name)
 
         broken = sum(len({genes[f] for f in unit}) > 1 for unit in ctx.units if len(unit) > 1)
 
@@ -733,6 +786,12 @@ def step8_resume_population(ctx: GAContext) -> None:
 
     ctx.referenceFitness = ctx.population[0].fitness
     ctx.firstBestFitness = min(ctx.population, key=selection_key).fitness
+
+    if frozen_differs:
+        logger.warning(
+            "Step 8 - Resume warning: models whose frozen frames differ from the reference model=%d (%s)",
+            len(frozen_differs), ", ".join(frozen_differs[:10]),
+        )
 
     logger.info(
         "Step 8 - Resume: models=%d, source=%s, folder=%s (random initial population skipped)",
@@ -778,8 +837,8 @@ def step9_generations(ctx: GAContext) -> None:
 
     if len(units) < 3:
         raise ValueError(
-            f"Three-point crossover needs at least 3 genes, the model has {len(units)} "
-            "(linked frames count as one gene)."
+            f"Three-point crossover needs at least 3 genes, but only {len(units)} are free "
+            f"({len(ctx.frozenFrames)} frozen frame(s) are not counted; linked frames count as one gene)."
         )
 
     def rank(individual):
@@ -809,6 +868,7 @@ def step9_generations(ctx: GAContext) -> None:
 
             # 9.1.4  three-point crossover
             children = three_point_crossover(units, parent_a.genes, parent_b.genes, cuts)
+            children = tuple(_complete_genes(ctx, child) for child in children)
             directed = ctx.params.directedMutationPercent
             randomly = ctx.params.randomMutationPercent
 

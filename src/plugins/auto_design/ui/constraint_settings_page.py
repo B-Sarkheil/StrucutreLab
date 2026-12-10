@@ -3,6 +3,8 @@ the GA settings page, step 4.3, follows).
 
 Collects the constraint settings of the run:
 
+* Material Type to Optimize: concrete, steel or both (freeze the fixed sections to
+  keep initial section based on reference SAP file, default both)
 * DCR Goal (positive real number, default 1),
 * Beam Deflection Goal: the user types only the number n of "L / n" (positive
   integer, default 300); the page shows the meaning live ("L / 300"),
@@ -46,7 +48,13 @@ from PySide6.QtWidgets import (
 )
 
 from src.core.sap_client import SapClient
-from src.plugins.auto_design.params import ConstraintParams, SeismicParams
+from src.plugins.auto_design.params import (
+    OPTIMIZE_BOTH,
+    OPTIMIZE_CONCRETE,
+    OPTIMIZE_STEEL,
+    ConstraintParams,
+    SeismicParams,
+)
 from src.plugins.auto_design.ui.fields import (
     FORM_STYLE,
     FancyCheckBox,
@@ -209,6 +217,39 @@ class ConstraintSettingsPage(QWidget):
         card_layout.setContentsMargins(24, 20, 24, 22)
         card_layout.setSpacing(0)
 
+        # Sections to optimize: the other Material Type is frozen (step 8.0).
+        # First field of the page; the grid below has the same two columns, so
+        # the combo box has the width of one field.
+        optimize_block = QWidget()
+        optimize_block.setObjectName("deflectionComboBlock")
+        optimize_layout = QVBoxLayout(optimize_block)
+        optimize_layout.setContentsMargins(0, 0, 0, 0)
+        optimize_layout.setSpacing(4)
+
+        optimize_label = QLabel("Sections to Optimize")
+        optimize_label.setObjectName("fieldLabel")
+
+        self.optimizeCombo = self._make_combo()
+        self.optimizeCombo.addItem("Optimize both steel and concrete sections", OPTIMIZE_BOTH)
+        self.optimizeCombo.addItem("Optimize steel sections", OPTIMIZE_STEEL)
+        self.optimizeCombo.addItem("Optimize concrete sections", OPTIMIZE_CONCRETE)
+        self.optimizeCombo.setToolTip(
+            "Frames of the other material keep their section in every model. "
+            "Their weight and ratios are still calculated."
+        )
+
+        optimize_layout.addWidget(optimize_label)
+        optimize_layout.addWidget(self.optimizeCombo)
+
+        optimize_row = QGridLayout()
+        optimize_row.setHorizontalSpacing(24)
+        optimize_row.setColumnStretch(0, 1)
+        optimize_row.setColumnStretch(1, 1)
+        optimize_row.addWidget(optimize_block, 0, 0)
+
+        card_layout.addLayout(optimize_row)
+        card_layout.addSpacing(16)
+
         grid = QGridLayout()
         grid.setHorizontalSpacing(24)
         grid.setVerticalSpacing(2)
@@ -279,6 +320,7 @@ class ConstraintSettingsPage(QWidget):
         combo_block_layout.addWidget(self.combo_error)
 
         grid.addWidget(combo_block, 2, 0)
+
         card_layout.addSpacing(16)
         # Column width / height rule (above the seismic option, so the seismic
         # area always has room below the last check box)
@@ -677,6 +719,7 @@ class ConstraintSettingsPage(QWidget):
                 deflectionCombo=str(combo),
                 updateSeismicLoads=self.updateSeismicLoads.isChecked(),
                 columnWidthRule=self.columnWidthRule.isChecked(),
+                optimizeMaterial=str(self.optimizeCombo.currentData()),
                 seismic=seismic,
             )
         )

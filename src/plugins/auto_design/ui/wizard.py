@@ -323,7 +323,7 @@ class AutoDesignWizard(QStackedWidget):
             "Step 4.2 - Constraint settings: DCR goal=%.4g, beam deflection goal=L/%d, "
             "element coefficient=%.4g, general coefficient=%.4g, "
             "deflection combination=%s, update seismic loads=%s, "
-            "column width rule=%s",
+            "column width rule=%s, optimize=%s",
             constraints.dcrGoal,
             constraints.deflectionDivisor,
             constraints.elementCoefficient,
@@ -331,6 +331,7 @@ class AutoDesignWizard(QStackedWidget):
             constraints.deflectionCombo,
             constraints.updateSeismicLoads,
             constraints.columnWidthRule,
+            constraints.optimizeMaterial,
         )
 
         seismic = constraints.seismic

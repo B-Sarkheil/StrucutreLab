@@ -678,7 +678,7 @@ class TypingPage(QWidget):
         layout.addWidget(self._build_header())
         layout.addSpacing(6)
 
-        groups = sections_by_role(best.genes, frameRoles)
+        groups = sections_by_role(best.genes, frameRoles, ctx.frozenFrames)
 
         for role in TYPING_ORDER:
             card = _GroupCard(role, groups[role])
@@ -812,6 +812,7 @@ class TypingPage(QWidget):
                 self._areas or {},
                 self._materials,
                 self._lengths,
+                self._ctx.frozenFrames,
             )
         except ValueError as exc:
             self._has_outcome = False
