@@ -246,6 +246,7 @@ def rebar_weights_by_frame(
     model: RebarModel,
     genes: dict[str, str],
     beam_rows: dict[str, list],
+    label: str = "",
 ) -> dict[str, float]:
     """Frame -> weight of its rebar (kg) for the frames with a concrete section.
 
@@ -253,6 +254,7 @@ def rebar_weights_by_frame(
     (`design_results.BeamRebarRow`) of the beams of the analyzed model."""
 
     result: dict[str, float] = {}
+    zero_beams: list[str] = []
 
     for frame, section in genes.items():
         per_length = model.columns.get(section)
@@ -270,6 +272,7 @@ def rebar_weights_by_frame(
 
         if not rows or any(row.hasError for row in rows):
             result[frame] = 0.0
+            zero_beams.append(frame)
             continue
 
         length = model.lengths[frame]
@@ -291,5 +294,12 @@ def rebar_weights_by_frame(
             volume += (longitudinal + shear + torsion) * share
 
         result[frame] = volume * REBAR_DENSITY
+
+    if zero_beams:
+        shown = ", ".join(zero_beams[:5]) + (" ..." if len(zero_beams) > 5 else "")
+        logger.warning(
+            "Rebar weight: member=%s, concrete beams counted as 0 kg (no design rows or a design error)=%d (%s)",
+            label or "-", len(zero_beams), shown,
+        )
 
     return result

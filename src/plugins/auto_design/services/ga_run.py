@@ -434,6 +434,7 @@ def _apply_column_rule(ctx: GAContext, options: dict[str, list[str]]) -> dict[st
 
     dims = read_section_dimensions(ctx.sap)
     column_sections = [s.name for s in ctx.sections if s.allowedForColumn]
+    no_dims = [name for name in column_sections if name not in dims]
     options, removed = prune_beam_options(options, ctx.frameRoles, dims, column_sections)
 
     # frozen columns are outside the rule (their section cannot change)
@@ -453,9 +454,15 @@ def _apply_column_rule(ctx: GAContext, options: dict[str, list[str]]) -> dict[st
 
     logger.info(
         "Step 8.0 - Column width rule: columns with beams=%d, linked beams=%d, "
-        "beam options removed=%d",
-        len(links), sum(len(v) for v in links.values()), removed,
+        "beam options removed=%d, column sections without dimensions=%d",
+        len(links), sum(len(v) for v in links.values()), removed, len(no_dims),
     )
+
+    if no_dims:
+        shown = ", ".join(no_dims[:10]) + (" ..." if len(no_dims) > 10 else "")
+        logger.warning(
+            "Step 8.0 - Column sections without t2 / t3 are ignored by the column width rule: %s", shown
+        )
 
     return options
 

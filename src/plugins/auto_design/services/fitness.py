@@ -227,7 +227,7 @@ def fitness_calculator(
             raise ValueError("`genes` is needed to compute the rebar weight.")
 
         beam_rows = read_concrete_beam_rebar(sap) if rebar.beams else {}
-        rebar_weights = rebar_weights_by_frame(rebar, genes, beam_rows)
+        rebar_weights = rebar_weights_by_frame(rebar, genes, beam_rows, label=Path(sap_path).stem)
 
     rebar_weight = sum(rebar_weights.values())
     weight = sap_weight + rebar_weight
