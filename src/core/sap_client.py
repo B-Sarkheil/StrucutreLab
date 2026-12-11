@@ -457,11 +457,10 @@ class SapClient:
         return float(result[1]), bool(result[2])
 
     def frame_i33_modifier(self, frame: str) -> float:
-        """I33 property modifier assigned to one frame (1.0 when it cannot be read).
-        FrameObj.GetModifiers gives 8 values: Area, As2, As3, Torsion, I22, I33, Mass, Weight."""
+        """... (docstring unchanged)"""
 
         try:
-            result = self.model.FrameObj.GetModifiers(frame, None, self.api.eItemType.Objects)
+            result = self.model.FrameObj.GetModifiers(frame, None)
 
             if isinstance(result, tuple) and result[0] == 0:
                 values = list(result[1] or [])
@@ -469,7 +468,9 @@ class SapClient:
                 if len(values) >= 6 and float(values[5]) > 0.0:
                     return float(values[5])
         except Exception:
-            logger.debug("GetModifiers failed for '%s'", frame, exc_info=True)
+            if not self._frame_modifiers_warned:
+                self._frame_modifiers_warned = True
+                logger.warning("FrameObj.GetModifiers failed (frame modifiers are taken as 1.0)", exc_info=True)
 
         return 1.0
 

@@ -143,7 +143,7 @@ def prepare_database_folder(ctx: GAContext) -> None:
 
     # SAP2000 may still have a model of the previous run open (its files are
     # locked): open the reference model first, which is outside the folder.
-    ctx.sap.open_model(ctx.sapPath)
+    ctx.sap.open_model(ctx.sapPath, reuse_open=False)
 
     clear_folder(ctx.params.modelsFolder)
 
