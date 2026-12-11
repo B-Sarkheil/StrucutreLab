@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -84,6 +85,7 @@ from src.ui.theme import (
     AMBER,
     CYAN,
     DANGER,
+    FONT_TITLE,
     INK_DEEP,
     INK_HI,
     INK_RAISED,
@@ -123,6 +125,33 @@ MIN_TYPE_WIDTH = 205
 MIN_FRAME_WIDTH = 170
 ROLE_DATA = Qt.ItemDataRole.UserRole  # the role chosen now
 AUTO_ROLE = Qt.ItemDataRole.UserRole + 1  # the role found by the program
+NOTES = (
+    "Deflection is checked only for "
+    f"{_role_span('beam')} and {_role_span('cantilever')} frames. "
+    "Columns, braces and Custom frames have no deflection check.",
+    f"A {_role_span('cantilever')} is allowed <b>twice</b> the deflection of a beam "
+    "(2L / n), measured from its fixed end.",
+    "In the automatic detection, a "
+    f"{_role_span('cantilever')} is a beam with exactly one free end "
+    "(no other frame and no translational restraint at that joint). "
+    "<b>Please check the result carefully</b>, and correct the type by hand where needed.",
+    f"{_role_span('custom')} limits the allowed sections of a special kind of member "
+    "(for example rafters of sheds or stair stringers) through its own "
+    "<i>Is Allowed for Custom</i> column. A Custom frame has no deflection check and is "
+    "outside the column width / height rule.",
+    "The column width / height rule changes the sections of "
+    f"{_role_span('column')} frames only. The one effect on beams: beam sections wider than "
+    "every section allowed for columns are removed from the beam options at the start of the run.",
+    f"The type decides which <i>Is Allowed</i> column is used: {_role_span('beam')} and "
+    f"{_role_span('cantilever')} share the Beam/Cantilever column, "
+    f"{_role_span('custom')} has its own.",
+)
+
+def _role_span(role: str) -> str:
+    return (
+        f"<span style='color:{ROLE_COLORS[role]}; font-weight:700'>"
+        f"{ROLE_LABELS[role]}</span>"
+    )
 
 PAGE_STYLE = f"""
     QFrame#tableCard {{
@@ -176,6 +205,45 @@ PAGE_STYLE = f"""
         background: transparent;
         color: {DANGER};
     }}
+    QFrame#notesCard {{
+        background: {INK_RAISED};
+        border: 1px solid {RULE};
+        border-left: 3px solid {CYAN};
+        border-radius: 12px;
+    }}
+    QWidget#notesBody {{
+        background: transparent;
+    }}
+    QLabel#notesTitle {{
+        background: transparent;
+        color: {CYAN};
+        font-family: "{FONT_TITLE}";
+        font-size: 11.5pt;
+        font-weight: 700;
+        letter-spacing: 2px;
+    }}
+    QLabel#notesNumber {{
+        background: transparent;
+        color: {CYAN};
+        font-weight: 700;
+    }}
+    QLabel#notesText {{
+        background: transparent;
+        color: {PAPER};
+        font-size: 9.5pt;
+    }}
+    QPushButton#notesToggle {{
+        background: transparent;
+        color: {STEEL};
+        border: 1px solid {RULE_HI};
+        border-radius: 6px;
+        padding: 2px 12px;
+        font-size: 8.5pt;
+    }}
+    QPushButton#notesToggle:hover {{
+        color: {AMBER};
+        border-color: {AMBER};
+    }}    
     QProgressBar#loadingBar {{
         background: {INK_HI};
         border: none;
@@ -463,6 +531,9 @@ class FrameRolesPage(QWidget):
         layout.addWidget(subtitle)
         layout.addSpacing(14)
 
+        layout.addWidget(self._build_notes())
+        layout.addSpacing(12)
+
         # Status line + progress + error
         self.status = QLabel("")
         self.status.setObjectName("statusText")
@@ -662,6 +733,67 @@ class FrameRolesPage(QWidget):
         layout.addLayout(footer)
 
         self._set_loading(False)
+
+
+    # -----------------------------------------------------------------
+    # Notes
+    # -----------------------------------------------------------------
+
+    def _build_notes(self) -> QFrame:
+        card = QFrame()
+        card.setObjectName("notesCard")
+
+        outer = QVBoxLayout(card)
+        outer.setContentsMargins(20, 12, 20, 14)
+        outer.setSpacing(8)
+
+        title = QLabel("NOTES")
+        title.setObjectName("notesTitle")
+
+        self._notes_open = True
+        self.notes_toggle = QPushButton("Hide")
+        self.notes_toggle.setObjectName("notesToggle")
+        self.notes_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.notes_toggle.setToolTip("Hide or show the notes to give the table more room")
+        self.notes_toggle.clicked.connect(self._toggle_notes)
+
+        head = QHBoxLayout()
+        head.addWidget(title)
+        head.addStretch(1)
+        head.addWidget(self.notes_toggle)
+        outer.addLayout(head)
+
+        self.notes_body = QWidget()
+        self.notes_body.setObjectName("notesBody")
+
+        grid = QGridLayout(self.notes_body)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(6)
+        grid.setColumnStretch(1, 1)
+
+        for row, text in enumerate(NOTES):
+            number = QLabel(f"{row + 1}.")
+            number.setObjectName("notesNumber")
+            number.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
+
+            label = QLabel(text)
+            label.setObjectName("notesText")
+            label.setTextFormat(Qt.TextFormat.RichText)
+            label.setWordWrap(True)
+
+            grid.addWidget(number, row, 0)
+            grid.addWidget(label, row, 1)
+
+        outer.addWidget(self.notes_body)
+
+        return card
+
+    def _toggle_notes(self) -> None:
+        self._notes_open = not self._notes_open
+        self.notes_body.setVisible(self._notes_open)
+        self.notes_toggle.setText("Hide" if self._notes_open else "Show")
+
 
     # -----------------------------------------------------------------
     # Result
