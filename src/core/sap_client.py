@@ -868,6 +868,28 @@ class SapClient:
         if _return_code(self.model.DesignSteel.AISC360_16.SetPreference(int(item), float(value))) != 0:
             raise SapError(f"DesignSteel.AISC360_16.SetPreference failed (item {item}).")
 
+    def steel_design_strength_combos(self) -> list[str]:
+        """Names of the load combinations selected for the steel frame strength design."""
+
+        result = self.model.DesignSteel.GetComboStrength(0, None)
+
+        # (ret, NumberItems, ComboName)
+        if not isinstance(result, tuple) or len(result) != 3:
+            raise SapError(f"Unexpected result of DesignSteel.GetComboStrength: {result!r}")
+
+        if result[0] != 0:
+            raise SapError("DesignSteel.GetComboStrength failed.")
+
+        return [str(name) for name in list(result[2] or [])[: int(result[1])]]
+
+    def set_steel_design_combo_auto_generate(self, auto_generate: bool) -> None:
+        if _return_code(self.model.DesignSteel.SetComboAutoGenerate(bool(auto_generate))) != 0:
+            raise SapError("DesignSteel.SetComboAutoGenerate failed.")
+
+    def set_steel_design_combo_strength(self, name: str, selected: bool) -> None:
+        if _return_code(self.model.DesignSteel.SetComboStrength(name, bool(selected))) != 0:
+            raise SapError(f"DesignSteel.SetComboStrength failed for '{name}'.")
+
     def run_only_case(self, case: str) -> None:
         """Mark only `case` to be run by the next analysis."""
 

@@ -9,7 +9,9 @@ Called by `ga_run._evaluate` right before the analysis of a member when
    modifiers of the concrete sections and of the concrete frames are set to 1,
    the stiffness reduction of the AISC 360-16 design preference is set to No
    modification (skipped for another design code), the file is saved,
-   only the modal case is analyzed and Tx, Ty are read.
+   only the modal case is analyzed and Tx, Ty are read. With the AISC 360-16 
+   preference applied, the factors left in the T file are cleared by one modal 
+   analysis and one steel design with a single design combination (_clear_stiffness_reduction). 
 3. Cx, Kx, Cy, Ky are calculated from Tx, Ty (`seismic_coefficient`).
 4. The member file is opened again and the two seismic patterns get them.
 """
@@ -121,9 +123,10 @@ def _add_mass_pattern(sap: SapClient, seismic: SeismicParams) -> None:
     )
 
 
-def _no_stiffness_reduction(sap: SapClient) -> None:
+def _no_stiffness_reduction(sap: SapClient) -> bool:
     """Stiffness reduction method of the AISC 360-16 design preference = No Modification.
-    Skipped for another design code. The result is logged once (applied or skipped, with the code name)."""
+    Skipped for another design code. The result is logged once (applied or skipped, with the code name).
+    Returns True when the preference was applied."""
 
     global _stiffness_logged
 
@@ -136,13 +139,13 @@ def _no_stiffness_reduction(sap: SapClient) -> None:
                 code or "(none)",
             )
             _stiffness_logged = True
-        return  # another design code (or none): the item does not exist
+        return False  # another design code (or none): the item does not exist
 
     if STIFFNESS_REDUCTION_ITEM is None:
         if not _stiffness_logged:
             logger.warning("Seismic: stiffness reduction item is not configured, preference NOT applied")
             _stiffness_logged = True
-        return
+        return False
 
     sap.set_aisc360_16_preference(STIFFNESS_REDUCTION_ITEM, NO_MODIFICATION_VALUE)
 
@@ -152,6 +155,45 @@ def _no_stiffness_reduction(sap: SapClient) -> None:
             code, STIFFNESS_REDUCTION_ITEM,
         )
         _stiffness_logged = True
+
+    return True
+
+def _clear_stiffness_reduction(sap: SapClient, modal_case: str) -> None:
+    """Remove the EA / EI reduction factors that SAP2000 left in the T file.
+
+    The factors are written by the steel design, and the tables that hold them are
+    read only. Changing the preference alone does not remove them: a steel design run
+    after the change does. So, in the T file only: (1) analyze the modal case, (2) keep
+    ONE design combination (the design is then much faster), (3) run the steel design,
+    (4) unlock the model. The caller analyzes the modal case again afterwards.
+    The design combinations of the member file and of the reference file are never touched."""
+
+    sap.run_analysis()  # modal case only: the caller has set the run flags
+
+    all_combos = sap.load_combination_names()
+    selected = sap.steel_design_strength_combos()
+    keep = next((name for name in selected if name in all_combos), all_combos[0] if all_combos else "")
+
+    if not keep:
+        raise SapError("The model has no load combination: the stiffness reduction cannot be cleared.")
+
+    sap.set_steel_design_combo_auto_generate(False)
+
+    for name in all_combos:
+        sap.set_steel_design_combo_strength(name, name == keep)
+
+    if not sap.run_steel_design():
+        logger.warning(
+            "Seismic: steel design returned an error code while clearing the stiffness reduction "
+            "(modal case=%s, kept combination=%s)", modal_case, keep,
+        )
+
+    sap.unlock_model()
+
+    logger.info(
+        "Seismic: stiffness reduction cleared, kept design combination=%s, combinations removed=%d",
+        keep, len(all_combos) - 1,
+    )
 
 def update_seismic_loads(
     sap: SapClient,
@@ -200,7 +242,7 @@ def _update_seismic_loads(
     for frame in concrete_frames:
         sap.set_frame_modifiers_unity(frame)
 
-    _no_stiffness_reduction(sap)
+    stiffness_changed = _no_stiffness_reduction(sap)
     sap.save_model_as(t_path)
 
     available_cases = sap.modal_case_names()
@@ -218,6 +260,10 @@ def _update_seismic_loads(
         )
 
     sap.run_only_case(modal_case)
+
+    if stiffness_changed:
+        _clear_stiffness_reduction(sap, modal_case)
+
     sap.run_analysis()
     sap.deselect_all_for_output()
     sap.select_case_for_output(modal_case)
