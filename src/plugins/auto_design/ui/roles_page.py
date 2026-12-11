@@ -125,6 +125,12 @@ MIN_TYPE_WIDTH = 205
 MIN_FRAME_WIDTH = 170
 ROLE_DATA = Qt.ItemDataRole.UserRole  # the role chosen now
 AUTO_ROLE = Qt.ItemDataRole.UserRole + 1  # the role found by the program
+
+def _role_span(role: str) -> str:
+    return (
+        f"<span style='color:{ROLE_COLORS[role]}; font-weight:700'>"
+        f"{ROLE_LABELS[role]}</span>"
+    )
 NOTES = (
     "Deflection is checked only for "
     f"{_role_span('beam')} and {_role_span('cantilever')} frames. "
@@ -146,12 +152,6 @@ NOTES = (
     f"{_role_span('cantilever')} share the Beam/Cantilever column, "
     f"{_role_span('custom')} has its own.",
 )
-
-def _role_span(role: str) -> str:
-    return (
-        f"<span style='color:{ROLE_COLORS[role]}; font-weight:700'>"
-        f"{ROLE_LABELS[role]}</span>"
-    )
 
 PAGE_STYLE = f"""
     QFrame#tableCard {{
