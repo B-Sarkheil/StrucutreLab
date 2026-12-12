@@ -114,6 +114,7 @@ RESUME_DARK = "#1E9E6A"
 CHANGE_COLORS = {BETTER: GREEN, WORSE: DANGER, NEUTRAL: AMBER, SAME: None}
 
 WEIGHT_UNIT = "kg"
+COST_UNIT = "cost unit"
 
 # state -> (chip text, chip color, percent color, subtitle)
 STATE_INFO = {
@@ -646,13 +647,24 @@ class MetricSpec:
 
 METRICS = (
     MetricSpec(
+        key="cost",
+        button="Cost",
+        heading="Structure cost per generation",
+        unit="cost unit",
+        decimals=0,
+        series=(
+            SeriesSpec("Best", "bestCost", CYAN),
+            SeriesSpec("Population mean", "meanCost", STEEL, dashed=True),
+        ),
+    ),
+    MetricSpec(
         key="weight",
         button="Weight",
         heading="Structure weight per generation",
         unit=WEIGHT_UNIT,
         decimals=1,
         series=(
-            SeriesSpec("Best", "bestWeight", CYAN),
+            SeriesSpec("Best (by cost)", "bestWeight", CYAN),
             SeriesSpec("Population mean", "meanWeight", STEEL, dashed=True),
         ),
     ),
@@ -1678,18 +1690,21 @@ class RunPage(QWidget):
 
     def _build_tiles(self) -> QHBoxLayout:
         self.tile_generation = StatTile("Generation")
-        self.tile_best = StatTile("Best weight")
-        self.tile_change = StatTile("Change in weight")
+        self.tile_best = StatTile("Best member weight")
+        self.tile_cost = StatTile("Best member cost")
+        self.tile_change = StatTile("Change in cost")
         self.tile_ratio = StatTile("Mean DCR")
         self.tile_deflection = StatTile("Mean Deflection")
 
         tiles = QHBoxLayout()
         tiles.setSpacing(12)
 
+        # Keep the live statistics in the requested left-to-right order.
         for tile in (
             self.tile_generation,
-            self.tile_best,
+            self.tile_cost,
             self.tile_change,
+            self.tile_best,
             self.tile_ratio,
             self.tile_deflection,
         ):
@@ -1820,6 +1835,7 @@ class RunPage(QWidget):
 
         self.tile_generation.set_value("–", f"of {self._total}")
         self.tile_best.set_value("–", WEIGHT_UNIT)
+        self.tile_cost.set_value("–", COST_UNIT)
         self.tile_change.set_value("–", "")
         self.tile_ratio.set_value("–", "")
         self.tile_deflection.set_value("–", "")
@@ -1842,18 +1858,19 @@ class RunPage(QWidget):
         self.chart.add(stats)
 
         if self._first_best is None:
-            self._first_best = stats.bestWeight
+            self._first_best = stats.bestCost
             self._first_cv = stats.cv
             self._first_generation = stats.generation
 
         self.tile_generation.set_value(f"{stats.generation} / {self._total}", "generation")
         self._rebar_note = rebar_note(stats.bestRebarWeight) if stats.bestRebarWeight > 0 else ""
         self.tile_best.set_value(f"{stats.bestWeight:,.1f}", WEIGHT_UNIT, info=self._rebar_note)
+        self.tile_cost.set_value(f"{stats.bestCost:,.0f}", COST_UNIT)
 
         first = self._first_best
 
         if first:
-            change = weight_change(stats.bestWeight, stats.cv, first, self._first_cv)
+            change = weight_change(stats.bestCost, stats.cv, first, self._first_cv)
             sub = f"vs generation {self._first_generation}"
 
             if change.note:
@@ -1875,11 +1892,12 @@ class RunPage(QWidget):
     def set_final(self, name: str, path: str, weight: float,
                   max_ratio: float, feasible: bool, cv: float,
                   max_deflection: float = 0.0, deflection_used: bool = False,
-                  dcr_goal: float = 1.0) -> None:
+                  dcr_goal: float = 1.0, cost: float = 0.0) -> None:
         """The selected member of the finished run: its SAP file and numbers."""
 
         self._style_chip(self.chip_name, f"★ {name}", CYAN)
         self._style_chip(self.chip_weight, f"{weight:,.1f} {WEIGHT_UNIT}", AMBER)
+        self._style_chip(self.chip_cost, f"{cost:,.0f} {COST_UNIT}", AMBER)
         self.weight_info.set_text(self._rebar_note)
 
         self._style_chip(
@@ -2093,6 +2111,7 @@ class RunPage(QWidget):
 
         self.chip_name = QLabel("")
         self.chip_weight = QLabel("")
+        self.chip_cost = QLabel("")
         self.chip_dcr = QLabel("")
         self.chip_defl = QLabel("")
         self.chip_state = QLabel("")
@@ -2101,7 +2120,7 @@ class RunPage(QWidget):
         chips = QHBoxLayout()
         chips.setSpacing(8)
 
-        for chip in (self.chip_name, self.chip_weight, self.chip_dcr,
+        for chip in (self.chip_name, self.chip_weight, self.chip_cost, self.chip_dcr,
                      self.chip_defl, self.chip_state):
             chips.addWidget(chip, 0, Qt.AlignmentFlag.AlignLeft)
 

@@ -135,7 +135,7 @@ NOTES = (
     "Deflection is checked only for "
     f"{_role_span('beam')} and {_role_span('cantilever')} frames. "
     "Columns, braces and Custom frames have no deflection check.",
-    f"A {_role_span('cantilever')} is allowed <b>twice</b> the deflection of a beam "
+    f"A {_role_span('cantilever')} is allowed <b>twice</b> the deflection of a {_role_span('beam')} "
     "(2L / n), measured from its fixed end.",
     "In the automatic detection, a "
     f"{_role_span('cantilever')} is a beam with exactly one free end "
@@ -521,7 +521,7 @@ class FrameRolesPage(QWidget):
         title = QLabel("Auto Design")
         title.setObjectName("pageTitle")
         subtitle = QLabel(
-            "Check and edit the type of every frame (column, beam, horizontal brace or vertical brace)"
+            "Check and edit the type of every frame (column, beam, horizontal brace, vertical brace or cantilever)"
         )
         subtitle.setObjectName("pageSubtitle")
         subtitle.setWordWrap(True)

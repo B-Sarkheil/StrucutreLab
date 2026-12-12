@@ -47,6 +47,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QProgressBar,
     QPushButton,
+    QSizePolicy,
     QScrollArea,
     QVBoxLayout,
     QWidget,
@@ -125,6 +126,7 @@ PAGE_STYLE = f"""
     QGroupBox#seismicArea {{
         background: {INK_DEEP};
         border: 1px solid {RULE_HI};
+        border-left: 3px solid #3DDC97;
         border-radius: 10px;
         margin-top: 12px;
         padding-top: 8px;
@@ -248,6 +250,9 @@ class ConstraintSettingsPage(QWidget):
         # the combo box has the width of one field.
         optimize_block = QWidget()
         optimize_block.setObjectName("areaBlock")
+        optimize_block.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
+        )
         optimize_layout = QVBoxLayout(optimize_block)
         optimize_layout.setContentsMargins(0, 0, 0, 0)
         optimize_layout.setSpacing(4)
@@ -256,9 +261,12 @@ class ConstraintSettingsPage(QWidget):
         optimize_label.setObjectName("fieldLabel")
 
         self.optimizeCombo = self._make_combo()
+        self.optimizeCombo.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
         self.optimizeCombo.addItem("Optimize both steel and concrete sections", OPTIMIZE_BOTH)
-        self.optimizeCombo.addItem("Optimize steel sections", OPTIMIZE_STEEL)
-        self.optimizeCombo.addItem("Optimize concrete sections", OPTIMIZE_CONCRETE)
+        self.optimizeCombo.addItem("Optimize steel sections only", OPTIMIZE_STEEL)
+        self.optimizeCombo.addItem("Optimize concrete sections only", OPTIMIZE_CONCRETE)
         self.optimizeCombo.setToolTip(
             "Frames of the other material keep their section in every model. "
             "Their weight and ratios are still calculated."
