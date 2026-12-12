@@ -1896,8 +1896,8 @@ class RunPage(QWidget):
         """The selected member of the finished run: its SAP file and numbers."""
 
         self._style_chip(self.chip_name, f"★ {name}", CYAN)
-        self._style_chip(self.chip_cost, f"{cost:,.0f} {COST_UNIT}", CYAN)
-        self._style_chip(self.chip_weight, f"{weight:,.1f} {WEIGHT_UNIT}", AMBER)
+        self._style_chip(self.chip_weight, f"{weight:,.1f} {WEIGHT_UNIT}", VIOLET)
+        self._style_chip(self.chip_cost, f"{cost:,.0f} {COST_UNIT}", AMBER)
         self.weight_info.set_text(self._rebar_note)
 
         self._style_chip(
@@ -2120,7 +2120,7 @@ class RunPage(QWidget):
         chips = QHBoxLayout()
         chips.setSpacing(8)
 
-        for chip in (self.chip_name, self.chip_weight, self.chip_cost, self.chip_dcr,
+        for chip in (self.chip_name, self.chip_cost, self.chip_weight, self.chip_dcr,
                      self.chip_defl, self.chip_state):
             chips.addWidget(chip, 0, Qt.AlignmentFlag.AlignLeft)
 
