@@ -1896,8 +1896,8 @@ class RunPage(QWidget):
         """The selected member of the finished run: its SAP file and numbers."""
 
         self._style_chip(self.chip_name, f"★ {name}", CYAN)
+        self._style_chip(self.chip_cost, f"{cost:,.0f} {COST_UNIT}", CYAN)
         self._style_chip(self.chip_weight, f"{weight:,.1f} {WEIGHT_UNIT}", AMBER)
-        self._style_chip(self.chip_cost, f"{cost:,.0f} {COST_UNIT}", AMBER)
         self.weight_info.set_text(self._rebar_note)
 
         self._style_chip(

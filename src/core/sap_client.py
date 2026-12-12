@@ -491,9 +491,30 @@ class SapClient:
 
         return 1.0
 
+    def rebar_section_type(self, section: str) -> int | None:
+            """Reinforcing type of a concrete frame section: 1 = column, 2 = beam.
+            None when it cannot be read (for example a steel section)."""
+
+            result = self.model.PropFrame.GetTypeRebar(section, 0)
+
+            # (ret, MyType)
+            if not isinstance(result, tuple) or len(result) != 2:
+                raise SapError(f"Unexpected result of PropFrame.GetTypeRebar: {result!r}")
+
+            if result[0] != 0:
+                return None
+
+            kind = int(result[1])
+
+            return kind if kind in (1, 2) else None
+
+
     def column_rebar(self, section: str) -> ColumnRebar | None:
         """Longitudinal rebar of a concrete column section, or None when the
         section has no column rebar data (not a concrete column section)."""
+
+        if self.rebar_section_type(section) != 1:
+            return None
 
         result = self.model.PropFrame.GetRebarColumn(
             section, "", "", 0, 0, 0.0, 0, 0, 0, "", "", 0.0, 0, 0, False
@@ -556,6 +577,9 @@ class SapClient:
         """Covers of a concrete beam section, or None when the section has no
         beam rebar data (it is not a concrete beam section)."""
 
+        if self.rebar_section_type(section) != 2:
+            return None
+        
         result = self.model.PropFrame.GetRebarBeam(section, "", "", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
 
         # (ret, MatPropLong, MatPropConfine, CoverTop, CoverBot,
