@@ -58,6 +58,14 @@ class BeamStirrup:
     legLength: float  # m, one vertical leg of a stirrup
     loopLength: float  # m, closed stirrup (centre line)
 
+@dataclass(frozen=True)
+class BeamGeometry:
+    """Size and covers of a concrete beam section (m), for the rebar arrangement (fcc)."""
+
+    width: float  # t2
+    depth: float  # t3
+    coverTop: float  # to the centre of the longitudinal bar
+    coverBottom: float
 
 @dataclass(frozen=True)
 class RebarModel:
@@ -66,6 +74,7 @@ class RebarModel:
     columns: dict[str, float] = field(default_factory=dict)  # column section -> steel volume per metre (m2)
     beams: dict[str, BeamStirrup] = field(default_factory=dict)  # beam section -> stirrup geometry
     lengths: dict[str, float] = field(default_factory=dict)  # frame -> length (m)
+    geometry: dict[str, BeamGeometry] = field(default_factory=dict)  # beam section -> size and covers (fcc)
 
 
 def frame_lengths(
@@ -148,6 +157,7 @@ def read_rebar_model(
 
     columns: dict[str, float] = {}
     beams: dict[str, BeamStirrup] = {}
+    geometry: dict[str, BeamGeometry] = {}
     design: list[str] = []
     unknown: list[str] = []
     no_dims: list[str] = []
@@ -196,6 +206,9 @@ def read_rebar_model(
                 beams[name] = BeamStirrup(0.0, 0.0)
             else:
                 beams[name] = beam_stirrup(beam, dims[0], dims[1])
+                geometry[name] = BeamGeometry(
+                    width=dims[1], depth=dims[0], coverTop=beam.coverTop, coverBottom=beam.coverBottom
+                )
             continue
 
         unknown.append(name)
@@ -213,7 +226,7 @@ def read_rebar_model(
     if no_dims:
         logger.warning("Rebar weight: sections without dimensions (ties / stirrups not counted): %s", no_dims)
 
-    return RebarModel(columns=columns, beams=beams, lengths=dict(lengths))
+    return RebarModel(columns=columns, beams=beams, lengths=dict(lengths), geometry=geometry)
 
 
 # ---------------------------------------------------------------------

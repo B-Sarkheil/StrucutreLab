@@ -65,6 +65,7 @@ from src.plugins.auto_design.services.design_results import (
     MATERIAL_TYPE_STEEL,
 )
 from src.plugins.auto_design.services.rebar_weight import RebarModel, rebar_weights_by_frame
+from src.plugins.auto_design.services.rebar_arrangement import arrangement_ratios_by_frame
 
 logger = logging.getLogger(__name__)
 
@@ -121,6 +122,8 @@ class Fitness:
     steelWeight: float = 0.0  # weight of the steel materials (SAP2000 material list)
     concreteWeight: float = 0.0  # weight of the concrete materials (SAP2000 material list; no rebar)
     cost: float = 0.0  # steelWeight * steel price + concreteWeight * concrete price + rebarWeight * rebar price
+    arrangementRatios: dict[str, float] = field(default_factory=dict)  # concrete beam -> fcc (rebar_arrangement.py)
+    concreteBeams: frozenset[str] = field(default_factory=frozenset)  # frames designed as concrete beams
 
 
 
@@ -221,6 +224,8 @@ def fitness_calculator(
     steel_weight = weights_by_type.get(MATERIAL_TYPE_STEEL, 0.0)
     concrete_weight = weights_by_type.get(MATERIAL_TYPE_CONCRETE, 0.0)
     rebar_weights: dict[str, float] = {}
+    arrangement_ratios: dict[str, float] = {}
+    concrete_beams: frozenset[str] = frozenset()
 
     if rebar is not None:
         if genes is None:
@@ -228,6 +233,10 @@ def fitness_calculator(
 
         beam_rows = read_concrete_beam_rebar(sap) if rebar.beams else {}
         rebar_weights = rebar_weights_by_frame(rebar, genes, beam_rows, label=Path(sap_path).stem)
+
+        # fcc: do the bars of the concrete beams fit in their width (not divided by the DCR goal).
+        concrete_beams = frozenset(beam_rows)
+        arrangement_ratios = arrangement_ratios_by_frame(rebar, genes, beam_rows, label=Path(sap_path).stem)
 
     rebar_weight = sum(rebar_weights.values())
     weight = sap_weight + rebar_weight
@@ -249,7 +258,7 @@ def fitness_calculator(
     # The stress ratio is divided by the DCR goal BEFORE it is compared with the
     # deflection ratio (whose goal is already L / n, so its limit is 1.0).
     scaled_stress = {frame: ratio / dcr_goal for frame, ratio in stress_ratios.items()}
-    element_ratios = governing_ratios([scaled_stress, deflection_ratios])
+    element_ratios = governing_ratios([scaled_stress, deflection_ratios, arrangement_ratios])
     
     global_ratios = {name: reader(sap) for name, reader in GLOBAL_CONSTRAINTS.items()}
 
@@ -284,14 +293,17 @@ def fitness_calculator(
         steelWeight=steel_weight,
         concreteWeight=concrete_weight,
         cost=cost,
+        arrangementRatios=dict(arrangement_ratios),
+        concreteBeams=concrete_beams,
     )
 
     sap.save_model_as(sap_path)  # keep the analysis and design results in the file
 
     logger.info(
-            "Fitness: file=%s, cost=%.6g, W=%.6g (SAP=%.6g, rebar=%.6g), CV=%.6g, max stress=%.3f, max deflection=%.3f",
+            "Fitness: file=%s, cost=%.6g, W=%.6g (SAP=%.6g, rebar=%.6g), CV=%.6g, max stress=%.3f, max deflection=%.3f, max arrangement=%.3f",
             Path(sap_path).name, fitness.cost, fitness.weight, sap_weight, rebar_weight,
             fitness.cv, fitness.maxRatio, fitness.maxDeflection,
+            max(arrangement_ratios.values(), default=0.0),
         )
 
     return fitness

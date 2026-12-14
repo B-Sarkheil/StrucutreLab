@@ -7,8 +7,10 @@ The order depends on the kind of the governing ratio of a unit:
 * AXIAL       (axial force, PRatio)            -> cross-section area, field `Area`,
 * DEFLECTION  (beam drift)                     -> moment of inertia about axis 3-3, field `I33`.
 
-MAJOR is also the kind of every concrete frame (SAP2000 gives no detail
-results for concrete) and the fallback of a steel frame without them.
+MAJOR is also the kind of a concrete beam with a design error and the fallback
+of a steel frame without detail results. A concrete column (CONCRETE_COLUMN) and a
+concrete beam with a rebar arrangement problem (ARRANGEMENT) are moved along the
+AXIAL (Area) list, see `order_list_kind`.
 
 A bigger value is a stronger section. All values are read from the SAP2000
 table `Frame Section Properties 01 - General` (model open, kgf-m-C units).
@@ -42,6 +44,24 @@ MINOR = "minor bending"
 AXIAL = "axial"
 DEFLECTION = "deflection"
 NOT_FOUND = "not found"
+# Names of kinds that have no order list of their own: they are only log names and
+# use the list of another kind (see `order_list_kind`), so `KINDS` and `ORDER_FIELD`
+# do not change.
+#
+# ARRANGEMENT     : a concrete beam whose rebar does not fit in its width (fcc, see
+#                   rebar_arrangement.py). Moved along the Area order (B and H count equally).
+# CONCRETE_COLUMN : a concrete column (one PMM ratio, no detail results). Moved along the Area
+#                   order; sections with the same Area are ordered by the rebar area As.
+ARRANGEMENT = "rebar arrangement"
+CONCRETE_COLUMN = "concrete column"
+
+_ORDER_LIST_OF = {ARRANGEMENT: AXIAL, CONCRETE_COLUMN: AXIAL}
+
+
+def order_list_kind(kind: str) -> str:
+    """Kind of the strong -> weak list used to move a unit whose governing ratio is of `kind`."""
+
+    return _ORDER_LIST_OF.get(kind, kind)
 
 KINDS = (MAJOR, MINOR, AXIAL, DEFLECTION, NOT_FOUND)
 

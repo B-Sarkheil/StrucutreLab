@@ -40,11 +40,11 @@ ALL_GROUP = "ALL"  # the group every SAP2000 model has
 # failed beam gets this fixed ratio. The same value is the least ratio of a
 # steel frame or a concrete column that reports an error message.
 #
-# NOTE (1.5 on purpose): the directed mutation moves a unit TWO steps stronger
-# when 1.2 < r_gov <= 2 (`mutation.weaker_steps`), so an element with a
-# design error gets exactly two steps stronger.
+# NOTE (1.5 on purpose): the directed mutation moves a unit ONE steps stronger
+# when 1.0 < r_gov <= 2 (`mutation.weaker_steps`), so an element with a
+# design error gets exactly one steps stronger.
 # The value is a stress ratio and is divided by the DCR goal before
-# r_gov is formed, so usually "two steps" will occure.
+# r_gov is formed, so usually "one steps" will occure.
 ERROR_RATIO = 1.5
 
 _NO_MESSAGE = {"", "no message", "none", "n/a", "-"}

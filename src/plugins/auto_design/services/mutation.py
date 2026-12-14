@@ -11,36 +11,46 @@ is one frame or a group of linked frames, see `gene_groups.py`):
        0.5 <= r_gov <= 1.0  no change           1.2 < r_gov <= 2.0   2 steps stronger
                                                 r_gov > 2.0          3 steps stronger
 
-   A unit is a candidate exactly when this table gives a move (steps != 0),
-   i.e. r_gov < 0.5 or r_gov > 1.0. The table lives ONLY in `weaker_steps`:
-   changing it changes the move and the candidate rule together
-   (`plan_directed_move` is the single place that uses it).
-   From `directedPercent` % of ALL units (the quota) the units are taken
-   among the candidates: all of them when there are no more candidates than
-   the quota, otherwise a random subset of the size of the quota. A unit
-   that is not a candidate is never chosen by the directed mutation.
+    for concrete beams using fcc (see rebar_arrangement.py) in concrete_beam_steps:
+    
+       r_gov <  0.5         1 step weaker       1.0 < r_gov <= 2.0   1 step stronger
+       0.5 <= r_gov <= 1.0  no change           r_gov > 2.0          2 steps stronger  
+                                                                                          
+   The table lives in two functions: `weaker_steps` for steel frames and concrete columns
+   and `concrete_beam_steps` for concrete beams.
+   The function is chosen by the frame that gives the governing ratio. A unit is a
+   candidate exactly when its function gives a move (steps != 0); `plan_directed_move`
+   is the single place that uses them. From `directedPercent` % of ALL units (the
+   quota) the units are taken among the candidates: all of them when there are no
+   more candidates than the quota, otherwise a random subset of the size of the
+   quota. A unit that is not a candidate is never chosen by the directed mutation.
 
-   r_gov = max(stress ratio / DCR goal, deflection ratio) of the frame. The
-   KIND of the larger one decides the order:
+   Ratios of a frame (the largest one is r_gov, the kind of that ratio decides the order):
 
-       deflection                       -> I33
-       stress, MMajRatio is the largest -> Z33
-       stress, MMinRatio is the largest -> Z22
-       stress, PRatio is the largest    -> Area
+       steel frame     stress / DCR goal   MMajRatio largest -> "major bending", Z33
+                                           MMinRatio largest -> "minor bending", Z22
+                                           PRatio largest    -> "axial", Area
+                                           none available    -> "not found", Z33 (a real gap)
+       concrete column PMMRatio / DCR goal "concrete column", Area (equal Area: rebar area As)
+       concrete beam   design error (fixed ERROR_RATIO / DCR goal, 0 without error)
+                                           "major bending", Z33
+       beam            deflection ratio    "deflection", I33   (steel and concrete beams)
+       concrete beam   fcc (rebar arrangement, rebar_arrangement.py; NOT divided by the
+                       DCR goal, it only measures constructibility)
+                                           "rebar arrangement", Area
 
-   The three stress components are compared at the governing load combination
-   of the frame (they come from one row of the steel design table, see
-   `design_results.read_steel_flexure_ratios`). A concrete frame has no such ratios (SAP2000 gives no detail results for
-   concrete) and always uses Z33, logged as "major bending". A STEEL frame
-   without them is a real gap and is logged as "not found" (it also uses Z33). On a tie the order of the list above
-   wins (deflection loses to stress, then Z33, Z22, Area).
+   The three steel stress components are compared at the governing load combination
+   of the frame (one row of the steel design table, see
+   `design_results.read_steel_flexure_ratios`). On a tie the order of the
+   table above wins from the top (stress, then deflection, then rebar arrangement;
+   Z33, Z22, Area among the three steel components).
    The orders only contain the sections allowed for the unit (type of the
    frames and Material Type), so a step never leaves the allowed sections.
    A unit with no ratio, or whose current section is not in its order list,
    cannot move and is not a candidate.
 2. Random mutation: `randomPercent` % of the units, chosen among the units NOT
    chosen for the directed mutation, get a new random allowed section
-   (unchanged by the candidate rule above).
+   (different from the current one when possible).
 
 A child has no analysis yet, so r_gov of a unit is taken from the PARENT that
 gave this unit to the child (the parent's section is the one that was checked).
@@ -54,16 +64,18 @@ from dataclasses import dataclass
 
 from src.plugins.auto_design.services.fitness import Fitness
 from src.plugins.auto_design.services.section_ordering import (
+    ARRANGEMENT,
     AXIAL,
+    CONCRETE_COLUMN,
     DEFLECTION,
     MAJOR,
     MINOR,
     NOT_FOUND,
+    order_list_kind,
     step_section,
 )
 
 logger = logging.getLogger(__name__)
-
 
 @dataclass(frozen=True)
 class DirectedMove:
@@ -77,7 +89,8 @@ class DirectedMove:
 
 def weaker_steps(r_gov: float) -> int:
     """Steps toward weaker sections (negative = stronger) for a ratio.
-    0 means no change: such a unit is not a candidate of the directed mutation."""
+    0 means no change: such a unit is not a candidate of the directed mutation.
+    This method is used for steel sections and concret columns."""
 
     if r_gov < 0.5:
         return 1  # cautious: only one step weaker
@@ -89,18 +102,36 @@ def weaker_steps(r_gov: float) -> int:
         return -2
     return -3
 
-def stress_order_kind(fitness: Fitness, frame: str) -> str:
-    """Order kind used when the MAJOR ratio of `frame` governs: the largest of
-    MMajRatio (MAJOR, Z33), MMinRatio (MINOR, Z22) and PRatio (AXIAL, Area).
+def concrete_beam_steps(ratio: float) -> int:
+    """Same meaning as `weaker_steps`, for the governing ratio of a CONCRETE BEAM
+    (design error 1.5, deflection, rebar arrangement fcc). It is a separate function
+    on purpose so the steps of the concrete beams can change without touching the
+    steel ones."""
 
-    A concrete frame has none of the three (SAP2000 gives no detail design
-    results for concrete): it always gets MAJOR (Z33), logged as major bending.
-    For a steel frame whose three ratios are unavailable, return NOT_FOUND
-    (a real gap, kept visible in the log). NOT_FOUND still sorts by Z33.
+    if ratio < 0.5:
+        return 1 # cautious: only one step weaker
+    if ratio <= 1.0: # 0.5 .. 1.0: no change
+        return 0
+    if ratio <= 2.0:
+        return -1
+    return -2
+
+def stress_order_kind(fitness: Fitness, frame: str) -> str:
+    """Order kind used when the STRESS ratio of `frame` governs.
+
+    Steel: the largest of MMajRatio (MAJOR, Z33), MMinRatio (MINOR, Z22) and
+    PRatio (AXIAL, Area). If the three ratios are unavailable the result is
+    NOT_FOUND (a real gap, kept visible in the log; it still sorts by Z33).
+
+    Concrete column: CONCRETE_COLUMN (Area, then rebar area As).
+
+    Concrete beam (its stress ratio is only the fixed design-error ratio): MAJOR (Z33).
     """
 
     if frame in fitness.concreteFrames:
-        return MAJOR
+        # SAP2000 gives no detail results for concrete: one PMM ratio per column,
+        # only an error message per beam.
+        return MAJOR if frame in fitness.concreteBeams else CONCRETE_COLUMN
 
     candidates = (
         (fitness.majorRatios.get(frame), MAJOR),
@@ -118,22 +149,25 @@ def stress_order_kind(fitness: Fitness, frame: str) -> str:
             best = (value, kind)
 
     return best[1] if best is not None else NOT_FOUND
-def unit_governing(
+
+def _governing_with_frame(
     unit: Sequence[str], fitness: object, dcr_goal: float
-) -> tuple[float, str] | None:
-    """(largest r_gov of the frames of the unit, order kind of that ratio), or
-    None when the parent has no ratio for these frames. On a tie stress wins
-    over deflection."""
+) -> tuple[float, str, str] | None:
+    """(largest r_gov of the frames of the unit, order kind of that ratio, the frame
+    that gave it), or None when the parent has no ratio for these frames. On a tie
+    stress wins over deflection and deflection over the rebar arrangement (fcc).
+    fcc is NOT divided by the DCR goal: it only measures constructibility."""
 
     if not isinstance(fitness, Fitness):
         return None
 
-    best: tuple[float, str] | None = None
+    best: tuple[float, str, str] | None = None
 
     for frame in unit:
         candidates = []
         stress = fitness.stressRatios.get(frame)
         deflection = fitness.deflectionRatios.get(frame)
+        arrangement = fitness.arrangementRatios.get(frame)
 
         if stress is not None:
             candidates.append((stress / dcr_goal, stress_order_kind(fitness, frame)))
@@ -141,12 +175,24 @@ def unit_governing(
         if deflection is not None:
             candidates.append((deflection, DEFLECTION))
 
+        if arrangement is not None:
+            candidates.append((arrangement, ARRANGEMENT))
+
         for ratio, kind in candidates:
             if best is None or ratio > best[0]:
-                best = (ratio, kind)
+                best = (ratio, kind, frame)
 
     return best
 
+def unit_governing(
+    unit: Sequence[str], fitness: object, dcr_goal: float
+) -> tuple[float, str] | None:
+    """(largest r_gov of the frames of the unit, order kind of that ratio), or
+    None when the parent has no ratio for these frames."""
+
+    found = _governing_with_frame(unit, fitness, dcr_goal)
+
+    return None if found is None else found[:2]
 
 def plan_directed_move(
     index: int,
@@ -159,23 +205,25 @@ def plan_directed_move(
     """THE rule of the directed mutation, used for both choosing and moving.
 
     Returns the move of a unit, or None when the unit must not be touched:
-    the parent has no ratio for it, `weaker_steps` gives no change, or the
+    the parent has no ratio for it, the step function gives no change, or the
     current section is not in the order list of the unit. A unit is a
     candidate of the directed mutation exactly when this returns a move.
+    The steps come from `concrete_beam_steps` when the frame that gives the
+    governing ratio is a concrete beam, from `weaker_steps` otherwise.
     `index` is the position of the unit in `units` / `orders[kind]`."""
 
-    found = unit_governing(unit, fitness, dcr_goal)
+    found = _governing_with_frame(unit, fitness, dcr_goal)
 
     if found is None:
         return None
 
-    ratio, kind = found
-    steps = weaker_steps(ratio)
+    ratio, kind, frame = found
+    steps = concrete_beam_steps(ratio) if frame in fitness.concreteBeams else weaker_steps(ratio)
 
     if steps == 0:
         return None
 
-    section = step_section(orders[kind][index], current, steps)
+    section = step_section(orders[order_list_kind(kind)][index], current, steps)
 
     if section is None:
         return None
