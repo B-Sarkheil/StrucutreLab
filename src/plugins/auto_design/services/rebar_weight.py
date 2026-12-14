@@ -8,8 +8,10 @@ The kind of a concrete section is decided by its definition in SAP2000
 
 * Column section: longitudinal bars (As) + ties / spiral, all from the section
   definition. Steel volume per metre of column is a constant of the section.
-* Beam section: SAP2000 gives the required rebar at many stations. The beam is
-  divided into three equal parts (from end I); in each part the MAXIMUM of every
+* Beam section: SAP2000 gives the required rebar at many stations. The beam is divided 
+  into three equal parts between its first and last design station (the column
+  faces when the beam has end length offsets); each part counts for L / 3 (joint to
+  joint, so stirrups and bars run into the column); in each part the MAXIMUM of every
   quantity (top, bottom, torsion longitudinal, Av/s, At/s) is taken, like the
   required rebar SAP2000 shows on the model, and each part counts for L / 3.
   Longitudinal area of a part = max Top + max Bottom + max torsion longitudinal (simple sum).
@@ -233,27 +235,35 @@ def read_rebar_model(
 # Weight of a member
 # ---------------------------------------------------------------------
 
-def _thirds(rows: list, length: float) -> list[list]:
-    """The design stations of a beam grouped in its three equal parts. A station
-    on a border belongs to both parts; a part without a station takes the
-    station nearest to its centre."""
+def _thirds(rows: list) -> list[list]:
+    """The design stations of a beam grouped in its three equal parts.
 
-    tolerance = 1e-6 * max(length, 1.0)
+    The parts are measured between the first and the last design station (the
+    faces of the columns when the beam has end length offsets; the joints when it
+    has none). A station on a border belongs to both parts; a part without a
+    station takes the station nearest to its centre."""
+
+    start = min(row.location for row in rows)
+    span = max(row.location for row in rows) - start
+
+    if span <= 0.0:  # one station (or all at one place): every part takes it
+        return [list(rows) for _ in range(THIRDS)]
+
+    tolerance = 1e-6 * max(span, 1.0)
     parts: list[list] = []
 
     for k in range(THIRDS):
-        low = k * length / THIRDS - tolerance
-        high = (k + 1) * length / THIRDS + tolerance
+        low = start + k * span / THIRDS - tolerance
+        high = start + (k + 1) * span / THIRDS + tolerance
         part = [row for row in rows if low <= row.location <= high]
 
         if not part:
-            centre = (k + 0.5) * length / THIRDS
+            centre = start + (k + 0.5) * span / THIRDS
             part = [min(rows, key=lambda row: abs(row.location - centre))]
 
         parts.append(part)
 
     return parts
-
 
 def rebar_weights_by_frame(
     model: RebarModel,
@@ -292,7 +302,7 @@ def rebar_weights_by_frame(
         share = length / THIRDS
         volume = 0.0
 
-        for part in _thirds(rows, length):
+        for part in _thirds(rows):
             longitudinal = (
                 max(row.topArea for row in part)
                 + max(row.bottomArea for row in part)
