@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import random
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from src.plugins.auto_design.params import (
@@ -62,6 +62,7 @@ class Individual:
     genes: dict[str, str]  # frame -> section
     fitness: object | None = None  # result of fitness_calculator (later steps)
     ruleViolations: int = 0  # column frames that break the column width / height rule
+    experienceAttempts: dict[int, str] = field(default_factory=dict)  # unit index -> section given by experience sharing / probe (not carried to the next generation)
 
 
 def member_name(generation: int, member: int) -> str:

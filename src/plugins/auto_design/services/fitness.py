@@ -124,6 +124,7 @@ class Fitness:
     cost: float = 0.0  # steelWeight * steel price + concreteWeight * concrete price + rebarWeight * rebar price
     arrangementRatios: dict[str, float] = field(default_factory=dict)  # concrete beam -> fcc (rebar_arrangement.py)
     concreteBeams: frozenset[str] = field(default_factory=frozenset)  # frames designed as concrete beams
+    frameCosts: dict[str, float] = field(default_factory=dict)  # frame -> cost of the frame (experience_sharing.py; empty when it is off)
 
 
 

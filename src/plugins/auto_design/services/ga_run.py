@@ -63,6 +63,9 @@ from src.plugins.auto_design.services.database_folder import (
     seismic_model_path,
 )
 from src.plugins.auto_design.services.deflection import DeflectionSettings
+from src.plugins.auto_design.services.experience_sharing import (
+    ExperienceSharing, build_experience_sharing,
+)
 from src.plugins.auto_design.services.population import (
     BEAM,
     CANTILEVER,
@@ -126,6 +129,7 @@ class GAContext:
     columnRule: ColumnRule | None = None  # column width / height rule (step 8.0), None = off
     frozenFrames: frozenset[str] = frozenset()  # frames that keep their reference section (step 8.0)
     rebar: RebarModel | None = None  # rebar weight data (step 8.0), None = no concrete section
+    experience: ExperienceSharing | None = None  # experience sharing record (step 8.0), None = off
 
 
 def prepare_database_folder(ctx: GAContext) -> None:
@@ -317,7 +321,7 @@ def _evaluate(ctx: GAContext, path: Path, genes: dict[str, str]):
             )
             update_seismic_loads(ctx.sap, path, genes, constraints.seismic, concrete)
     
-    return fitness_calculator(
+    fitness = fitness_calculator(
         ctx.sap,
         path,
         weights=ctx.cvWeights,
@@ -328,6 +332,21 @@ def _evaluate(ctx: GAContext, path: Path, genes: dict[str, str]):
         genes=genes,
         prices=ctx.prices,
     )
+
+    if ctx.experience is not None:
+        # cost of every frame, for experience sharing (the saved model is not affected)
+        fitness = replace(fitness, frameCosts=ctx.experience.frame_costs(genes, fitness.rebarWeights))
+
+    return fitness
+
+
+def _record_experience(ctx: GAContext, individual: Individual) -> None:
+    """Experience sharing: learn from an evaluated member (after its fitness is set)."""
+
+    if ctx.experience is not None:
+        ctx.experience.record(
+            individual.genes, individual.fitness, individual.experienceAttempts, ctx.dcrGoal
+        )
 
 
 def _member_done(ctx: GAContext) -> None:
@@ -358,7 +377,8 @@ def _pause_point(ctx: GAContext, where: str) -> None:
     ctx.sap.open_model(ctx.sapPath, reuse_open=False)
 
 def _make_member(
-    ctx: GAContext, generation: int, member: int, total: int, genes: dict[str, str]
+    ctx: GAContext, generation: int, member: int, total: int, genes: dict[str, str],
+    attempts: dict[int, str] | None = None,
 ) -> Individual:
     """Build one member of a generation and evaluate it (used by steps 8 and 9).
 
@@ -385,7 +405,9 @@ def _make_member(
     ctx.monitor.status(f"Generation {generation}: evaluating member {member} of {total}")
     individual = Individual(name, path, genes)
     individual.ruleViolations = _rule_violations(ctx, genes)
+    individual.experienceAttempts = dict(attempts or {})
     individual.fitness = _evaluate(ctx, path, genes)
+    _record_experience(ctx, individual)
     _member_done(ctx)
 
     return individual
@@ -427,6 +449,9 @@ def _report_generation(ctx: GAContext, generation: int) -> None:
             meanCost=mean_cost,
         )
     )
+
+    if ctx.experience is not None:
+        logger.info(ctx.experience.summary_line(generation))
 
 def _apply_column_rule(ctx: GAContext, options: dict[str, list[str]]) -> dict[str, list[str]]:
     """Step 8.0: prune the beam options and build the column rule data.
@@ -648,6 +673,21 @@ def _prepare_dna(ctx: GAContext) -> int:
             for kind in KINDS
         }
 
+    # Experience sharing belongs to the directed mutation: without it nobody reads the record.
+    ctx.experience = None
+
+    if ctx.params.directedMutationPercent > 0:
+        ctx.experience = build_experience_sharing(
+            ctx.sap,
+            ctx.units,
+            ctx.unitChoices,
+            ctx.frameRoles,
+            ctx.frameSections,
+            {s.name: s.materialType for s in ctx.sections},
+            ctx.prices,
+            frame_lengths(ctx.frameConnectivity, ctx.jointCoordinates),
+        )
+
     linked_frames = sum(len(unit) for unit in ctx.units if len(unit) > 1)
 
     logger.info(
@@ -716,6 +756,7 @@ def step8_initial_population(ctx: GAContext) -> None:
         ctx.monitor.status(f"Generation 1: evaluating member 1 of {total}")
         ctx.sap.open_model(path)
         reference.fitness = _evaluate(ctx, path, reference.genes)
+        _record_experience(ctx, reference)
         _member_done(ctx)
 
     ctx.population.append(reference)
@@ -814,6 +855,7 @@ def step8_resume_population(ctx: GAContext) -> None:
         individual = Individual(name, path, genes)
         individual.fitness = _evaluate(ctx, path, genes)
         individual.ruleViolations = _rule_violations(ctx, genes)
+        _record_experience(ctx, individual)
         _member_done(ctx)
         ctx.population.append(individual)
 
@@ -904,6 +946,7 @@ def step9_generations(ctx: GAContext) -> None:
             children = tuple(_complete_genes(ctx, child) for child in children)
             directed = ctx.params.directedMutationPercent
             randomly = ctx.params.randomMutationPercent
+            attempts: tuple[dict[int, str], dict[int, str]] = ({}, {})  # experience sharing / probe, per child
 
             # 9.1.5  directed and random mutation
             if directed > 0 or randomly > 0:
@@ -917,6 +960,8 @@ def step9_generations(ctx: GAContext) -> None:
                         child, units, ctx.unitChoices, ctx.unitOrders, src,
                         ctx.dcrGoal, directed, randomly, ctx.rng,
                         label=f"g={g} m={m} child={k}",
+                        experience=ctx.experience,
+                        attempts=attempts[k - 1],
                     )
                     for k, (child, src) in enumerate(zip(children, sources), start=1)
                 )
@@ -940,7 +985,7 @@ def step9_generations(ctx: GAContext) -> None:
                 ctx.monitor.status(
                     f"Generation {g}: building member {member} of {2 * total}"
                 )
-                ctx.offspring.append(_make_member(ctx, g, member, 2 * total, genes))
+                ctx.offspring.append(_make_member(ctx, g, member, 2 * total, genes, attempts[offset]))
 
         logger.info(
             "Step 9.1 - Children: g=%d, count=%d, folder=Generation-%d", g, len(ctx.offspring), g
