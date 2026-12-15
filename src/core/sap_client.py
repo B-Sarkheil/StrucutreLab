@@ -681,7 +681,7 @@ class SapClient:
         ret, count = result[0], int(result[1])
 
         if ret != 0:
-            logger.warning(
+            logger.debug(
                 "Design: DesignSteel.GetSummaryResults returned the error code %s, "
                 "nothing of this kind is used", ret,
             )
@@ -723,7 +723,7 @@ class SapClient:
         ret, count = result[0], int(result[1])
 
         if ret != 0:
-            logger.warning(
+            logger.debug(
                 "Design: DesignConcrete.GetSummaryResultsColumn returned the error code %s, "
                 "nothing of this kind is used", ret,
             )
@@ -755,7 +755,7 @@ class SapClient:
         ret, count = result[0], int(result[1])
 
         if ret != 0:
-            logger.warning(
+            logger.debug(
                 "Design: DesignConcrete.GetSummaryResultsBeam returned the error code %s, "
                 "nothing of this kind is used", ret,
             )

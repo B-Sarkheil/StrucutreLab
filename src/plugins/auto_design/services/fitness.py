@@ -214,16 +214,28 @@ def fitness_calculator(
 
     sap.run_analysis()  # raises SapError when it fails
 
-    if not sap.run_steel_design():
-        logger.warning("Fitness: steel design returned an error code (file=%s)", sap_path)
-
-    if not sap.run_concrete_design():
-        logger.warning("Fitness: concrete design returned an error code (file=%s)", sap_path)
+    steel_design_ok = sap.run_steel_design()
+    concrete_design_ok = sap.run_concrete_design()
 
     weights_by_type = read_weights_by_material_type(sap)
     sap_weight = sum(weights_by_type.values())
     steel_weight = weights_by_type.get(MATERIAL_TYPE_STEEL, 0.0)
     concrete_weight = weights_by_type.get(MATERIAL_TYPE_CONCRETE, 0.0)
+
+    # A design error code is expected when the model has no material of that kind
+    # (nothing to design): only a model that HAS it makes the code a real warning.
+    # Frozen frames are still part of the model, so they count here.
+    for kind, design_ok, kind_weight in (
+        ("steel", steel_design_ok, steel_weight),
+        ("concrete", concrete_design_ok, concrete_weight),
+    ):
+        if design_ok:
+            continue
+
+        if kind_weight > 0.0:
+            logger.warning("Fitness: %s design returned an error code (file=%s)", kind, sap_path)
+        else:
+            logger.debug("Fitness: %s design returned an error code, the model has no %s (file=%s)", kind, kind, sap_path)
     rebar_weights: dict[str, float] = {}
     arrangement_ratios: dict[str, float] = {}
     concrete_beams: frozenset[str] = frozenset()
