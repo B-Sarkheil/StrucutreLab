@@ -923,6 +923,9 @@ def step9_generations(ctx: GAContext) -> None:
         ctx.generation = g
         ctx.offspring = []
 
+        if ctx.experience is not None:
+            ctx.experience.start_generation(g)  # failed sections are blocked by generation
+
         for m in range(1, pairs + 1):
             ctx.monitor.status(
                 f"Generation {g}: pair {m} of {pairs} - selecting the parents"

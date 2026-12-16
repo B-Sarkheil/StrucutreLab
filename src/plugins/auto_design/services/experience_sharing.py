@@ -2,37 +2,39 @@
 (steps 8.0, 8, 9.1.5 and 9.1.7; no Qt; SAP2000 is only used to read two tables once, in step 8.0).
 
 WHY
-Directed mutation (`mutation.py`) repairs units whose r_gov is above 1 and makes the units below 0.5 weaker. A unit
-with 0.5 <= r_gov <= 1 gets no move (the step functions give 0), so nothing was left to push its COST down.
-Experience sharing takes over there. The members of a run design the same frames again and again; a frame that was
-designed well in one member is a good hint for the same frame in the others. The "experience" is kept per UNIT
-(one frame or a group of linked frames, the DNA unit of `gene_groups.py`).
+Directed mutation (`mutation.py`) repairs the units whose r_gov is above 1 (feasibility). A unit with r_gov <= 1
+gets no step, so its COST is pushed down by experience sharing. The members of a run design the same frames again
+and again; a frame that was designed well in one member is a good hint for the same frame in the others. The
+"experience" is kept per UNIT (one frame or a group of linked frames, the DNA unit of `gene_groups.py`).
 
 WHEN A UNIT IS A CANDIDATE (decided in `mutation.plan_directed_move`, the single place of the rule)
-    r_gov above 1.0            steps stronger        tier 1 (repair)
-    r_gov below 0.5            1 step weaker         tier 2 (cost)
-    0.5 <= r_gov < 0.85        experience sharing    tier 2 (cost)     <- this module
-    0.85 <= r_gov <= 1.0       left alone
+    r_gov above 1.0            steps stronger                  tier 1 (feasibility)
+    r_gov below 0.85           experience, else a probe        tier 2 (cost)     <- this module
+    0.85 <= r_gov <= 1.0       experience only, never a probe  tier 2 (cost)     <- this module
 The directed quota is filled with tier 1 first; what is left goes to tier 2 (see `mutation.mutate_child`).
 
-EXPERIENCE SHARING OF ONE UNIT (r_gov in [0.5, 0.85))
-  a) the cheapest section of the unit's record that passed, is not flagged as failed, differs from the current one
-     and costs less than the unit costs now (cost in the parent that gave the unit) is given to the unit;
-  b) otherwise PROBE (Persian: kavesh): one step weaker in the strong -> weak order of the unit (the same order the
-     step functions use). It is a plain exploration step, with no cost check: a weaker section is usually cheaper.
-     A section whose probe failed before is not probed again;
+EXPERIENCE SHARING OF ONE UNIT (r_gov <= 1.0)
+  a) the cheapest section of the unit's record that passed, is not blocked, differs from the current one and costs
+     less than the unit costs now (cost in the parent that gave the unit) is given to the unit;
+  b) otherwise, only when r_gov < `EXPERIENCE_UPPER`, PROBE (Persian: kavesh): one step weaker in the strong -> weak
+     order of the unit. It is a plain exploration step, with no cost check: a weaker section is usually cheaper.
+     A blocked section is not probed;
   c) otherwise the unit is not a candidate.
 
 THE RECORD (one per unit, `ExperienceSharing`)
 * passed : section -> lowest cost of the unit seen with that section in an accepted observation,
-* failed : sections whose last ATTEMPT (experience sharing or probe) failed.
-An observation is ACCEPTED only when the member is feasible (CV <= CV_EPSILON), the unit passes (every ratio of every
-frame <= 1, no design error, see `unit_status`) and r_gov of the unit is at least `EXPERIENCE_LOWER`. The pass of an
-infeasible member says little (a weak neighbour changes the load of the unit), so it is never recorded. A pass
-records the cost and clears the flag of that section.
-A FAILURE is recorded only for a section that an attempt gave to the unit in this very member, and in any member:
-a feasible member cannot contain a failing unit, so failures can only be seen in infeasible members. The flag is
-cleared by the next accepted pass of that section, so it is not permanent.
+* failed : section -> (number of failures, generation of the last one).
+An observation is ACCEPTED (a pass) only when the member is feasible (CV <= CV_EPSILON) and the unit passes (every
+ratio of every frame <= 1, no design error, see `unit_status`), at any r_gov. Every qualified unit of a feasible
+member is recorded, not only the mutated ones. The pass of an infeasible member says little (a weak neighbour changes
+the load of the unit), so it is never recorded. A pass records the cost and removes the failures of that section
+(also a permanent flag).
+A FAILURE is recorded only for a section that an attempt (experience sharing or probe) gave to the unit in this very
+member, and in any member: a feasible member cannot contain a failing unit, so failures can only be seen in
+infeasible members. Several failures of a section in one generation count once.
+BLOCKING: a section that failed in generation g is blocked for the rest of g and for the next
+`FAILURE_BLOCK_GENERATIONS` generations (the loads of the unit change with its neighbours, so it gets a new chance).
+After `MAX_FAILURES` failures the block is permanent. `start_generation` tells the record the current generation.
 The record is updated after every evaluation, so the children of the same generation already profit from it.
 
 COST OF A FRAME
@@ -70,9 +72,10 @@ EXPERIENCE_SHARING_ENABLED = True
 DISABLED_ROLES: frozenset[str] = frozenset()  # for example frozenset({"horizontalBrace"})
 DISABLED_MATERIAL_TYPES: frozenset[str] = frozenset()  # for example frozenset({"concrete"})
 
-# r_gov band of the experience sharing
-EXPERIENCE_LOWER = 0.5  # an observation below this r_gov is not recorded (and below it the step function works)
-EXPERIENCE_UPPER = 0.85  # a unit at or above this r_gov is left alone
+# experience sharing and probe
+EXPERIENCE_UPPER = 0.85  # no probe for a unit at or above this r_gov (the record is still used up to r_gov = 1)
+FAILURE_BLOCK_GENERATIONS = 3  # generations a failed section stays blocked (after the one in which it failed)
+MAX_FAILURES = 3  # failures after which a section is blocked for good
 
 MATERIAL_MECHANICAL_TABLE = "Material Properties 02 - Basic Mechanical Properties"
 UNIT_WEIGHT_FIELD = "UnitWeight"  # kgf/m3 in kgf-m-C (to be checked on a real model)
@@ -252,15 +255,32 @@ class ExperienceSharing:
         self.choices = [set(c) for c in choices]
         self.qualified = frozenset(qualified)
         self.model = model
+        self.generation = 1
         self._passed: dict[int, dict[str, float]] = {}
-        self._failed: dict[int, set[str]] = {}
+        self._failed: dict[int, dict[str, tuple[int, int]]] = {}  # section -> (failures, last generation)
         self.passesRecorded = 0
         self.failuresRecorded = 0
+
+    def start_generation(self, generation: int) -> None:
+        self.generation = generation
 
     # -- reading ----------------------------------------------------------
 
     def is_qualified(self, index: int) -> bool:
         return index in self.qualified
+
+    def is_blocked(self, index: int, section: str, generation: int | None = None) -> bool:
+        """True when the section must not be tried for the unit (in `generation`, default the current one)."""
+
+        entry = self._failed.get(index, {}).get(section)
+
+        if entry is None:
+            return False
+
+        failures, last = entry
+        now = self.generation if generation is None else generation
+
+        return failures >= MAX_FAILURES or now - last <= FAILURE_BLOCK_GENERATIONS
 
     def frame_costs(self, genes: Mapping[str, str], rebarWeights: Mapping[str, float]) -> dict[str, float]:
         return self.model.frame_costs(genes, rebarWeights)
@@ -282,7 +302,7 @@ class ExperienceSharing:
         return total
 
     def best_section(self, index: int, current: str, currentCost: float | None) -> str | None:
-        """Cheapest passed section of the unit that is not flagged, differs from `current` and costs less than
+        """Cheapest passed section of the unit that is not blocked, differs from `current` and costs less than
         `currentCost`. None when there is none (or the current cost is not known)."""
 
         passed = self._passed.get(index)
@@ -290,20 +310,16 @@ class ExperienceSharing:
         if not passed or currentCost is None:
             return None
 
-        failed = self._failed.get(index, ())
         best: tuple[str, float] | None = None
 
         for section, cost in passed.items():
-            if section == current or section in failed or cost >= currentCost:
+            if section == current or cost >= currentCost or self.is_blocked(index, section):
                 continue
 
             if best is None or cost < best[1]:
                 best = (section, cost)
 
         return None if best is None else best[0]
-
-    def probe_failed(self, index: int, section: str) -> bool:
-        return section in self._failed.get(index, ())
 
     # -- writing ----------------------------------------------------------
 
@@ -334,10 +350,10 @@ class ExperienceSharing:
             if status is None:
                 continue
 
-            passes, ratio = status
+            passes, _ratio = status
 
             if passes:
-                if not feasible or ratio < EXPERIENCE_LOWER:
+                if not feasible:
                     continue
 
                 cost = self.unit_cost(unit, fitness.frameCosts)
@@ -350,21 +366,33 @@ class ExperienceSharing:
                 if section not in passed or cost < passed[section]:
                     passed[section] = cost
 
-                self._failed.get(index, set()).discard(section)
+                self._failed.get(index, {}).pop(section, None)
                 self.passesRecorded += 1
             elif attempts.get(index) == section:
-                self._failed.setdefault(index, set()).add(section)
-                self.failuresRecorded += 1
+                self._record_failure(index, section)
+
+    def _record_failure(self, index: int, section: str) -> None:
+        entries = self._failed.setdefault(index, {})
+        failures, last = entries.get(section, (0, None))
+
+        if last == self.generation:  # counted once per generation
+            return
+
+        entries[section] = (failures + 1, self.generation)
+        self.failuresRecorded += 1
 
     # -- report -----------------------------------------------------------
 
     def summary_line(self, generation: int) -> str:
+        """`blocked` and `permanent` are counted for an attempt made in `generation`."""
+
         entries = sum(len(v) for v in self._passed.values())
-        flags = sum(len(v) for v in self._failed.values())
+        blocked = sum(self.is_blocked(i, s, generation) for i, v in self._failed.items() for s in v)
+        permanent = sum(n >= MAX_FAILURES for v in self._failed.values() for n, _last in v.values())
 
         return (
             f"Generation {generation} - Experience sharing: qualified units={len(self.qualified)}, "
-            f"units with entries={len(self._passed)}, entries={entries}, failed flags={flags}, "
+            f"units with entries={len(self._passed)}, entries={entries}, blocked sections={blocked}, permanent={permanent}, "
             f"passes recorded={self.passesRecorded}, failures recorded={self.failuresRecorded}"
         )
 
@@ -442,8 +470,8 @@ def build_experience_sharing(
     qualified = qualified_units(units, choices, roles, frameSections, materialTypes, model)
 
     logger.info(
-        "Step 8.0 - Experience sharing: units=%d, qualified units=%d, sections with a cost=%d, band=%.2f..%.2f",
-        len(units), len(qualified), len(model.kgPerMetre), EXPERIENCE_LOWER, EXPERIENCE_UPPER,
+        "Step 8.0 - Experience sharing: units=%d, qualified units=%d, sections with a cost=%d, probe below=%.2f",
+        len(units), len(qualified), len(model.kgPerMetre), EXPERIENCE_UPPER,
     )
 
     if not qualified:

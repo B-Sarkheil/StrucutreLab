@@ -7,23 +7,21 @@ is one frame or a group of linked frames, see `gene_groups.py`):
    largest governing ratio r_gov of the unit decides how many steps the
    section moves in the strong -> weak order of the unit's allowed sections:
 
-       r_gov <  0.5         1 step weaker       1.0 < r_gov <= 1.2   1 step stronger
-       0.5 <= r_gov <= 1.0  no change           1.2 < r_gov <= 2.0   2 steps stronger
-                                                r_gov > 2.0          3 steps stronger
+       r_gov <= 1.0         no step              1.2 < r_gov <= 2.0   2 steps stronger
+       1.0 < r_gov <= 1.2   1 step stronger      r_gov > 2.0          3 steps stronger
 
-    for concrete beams using fcc (see rebar_arrangement.py) in concrete_beam_steps:
-    
-       r_gov <  0.5         1 step weaker       1.0 < r_gov <= 2.0   1 step stronger
-       0.5 <= r_gov <= 1.0  no change           r_gov > 2.0          2 steps stronger  
-                                                                                          
+    for concrete beams (also using fcc, see rebar_arrangement.py) in concrete_beam_steps:
+
+       r_gov <= 1.0         no step              r_gov > 2.0          2 steps stronger
+       1.0 < r_gov <= 2.0   1 step stronger
+
    The table lives in two functions: `weaker_steps` for steel frames and concrete columns
-   and `concrete_beam_steps` for concrete beams.
-   The function is chosen by the frame that gives the governing ratio. A unit is a
-   candidate exactly when its function gives a move (steps != 0); `plan_directed_move`
-   is the single place that uses them. From `directedPercent` % of ALL units (the
-   quota) the units are taken among the candidates: all of them when there are no
-   more candidates than the quota, otherwise a random subset of the size of the
-   quota. A unit that is not a candidate is never chosen by the directed mutation.
+   and `concrete_beam_steps` for concrete beams. The function is chosen by the frame that gives
+   the governing ratio. No step ever makes a section weaker: below 1.0 the cost is lowered by
+   experience sharing and probes (see below). `plan_directed_move` is the single place of the rule.
+   From `directedPercent` % of ALL units (the quota) the units are taken among the candidates: all
+   of them when there are no more candidates than the quota, otherwise a random subset of the size
+   of the quota. A unit that is not a candidate is never chosen by the directed mutation.
 
    Ratios of a frame (the largest one is r_gov, the kind of that ratio decides the order):
 
@@ -49,15 +47,14 @@ is one frame or a group of linked frames, see `gene_groups.py`):
    A unit with no ratio, or whose current section is not in its order list,
    cannot move and is not a candidate.
 
-   EXPERIENCE SHARING (`experience_sharing.py`): where the step functions give no change (0.5 <= r_gov <= 1.0) a
-   unit with r_gov below `EXPERIENCE_UPPER` (0.85) is still a candidate, with the goal of lowering the COST: it gets
-   (a) the cheapest section of the experience of its unit that is cheaper than the unit is now, else (b) a PROBE (kavesh,
-   one step weaker in its strong -> weak order, unless that probe failed before), else it is not a candidate. A unit
-   between 0.85 and 1.0 is left alone. The single place of the rule is still `plan_directed_move`.
+   EXPERIENCE SHARING (`experience_sharing.py`): a unit with r_gov <= 1.0 is a candidate with the goal of lowering
+   the COST: it gets (a) the cheapest section of the experience of its unit that is cheaper than the unit is now, else
+   (b) only when r_gov is below `EXPERIENCE_UPPER` (0.85), a PROBE (kavesh, one step weaker in its strong -> weak
+   order, unless that section is blocked), else it is not a candidate.
 
-   TIERS of the quota: the units with r_gov above 1.0 (steps stronger, tier 1 = repair) are taken first; only the
-   quota that is left goes to the other candidates (tier 2 = cost: weaker steps, experience sharing, probe). Inside a
-   tier the choice is random. So the repair of a member is never slowed down by the cost candidates.
+   TIERS of the quota: the units with r_gov above 1.0 (steps stronger, tier 1 = feasibility) are taken first; only the
+   quota that is left goes to the other candidates (tier 2 = cost: experience sharing, probe). Inside a tier the
+   choice is random. So the feasibility of a member is never slowed down by the cost candidates.
 2. Random mutation: `randomPercent` % of the units, chosen among the units NOT
    chosen for the directed mutation, get a new random allowed section
    (different from the current one when possible).
@@ -93,8 +90,8 @@ from src.plugins.auto_design.services.section_ordering import (
 
 logger = logging.getLogger(__name__)
 
-TIER_REPAIR = 1  # r_gov above 1: the unit gets a stronger section
-TIER_COST = 2  # every other candidate: the aim is a lower cost
+TIER_FEASIBILITY = 1  # r_gov above 1: the unit gets a stronger section
+TIER_COST = 2  # r_gov up to 1: the aim is a lower cost
 STEPS = "steps"  # action: a step of the strong -> weak order (weaker_steps / concrete_beam_steps)
 
 
@@ -106,18 +103,16 @@ class DirectedMove:
     kind: str  # order kind (MAJOR, MINOR, AXIAL, DEFLECTION); EXPERIENCE_SHARING for a move taken from the experience
     steps: int  # steps toward weaker sections (negative = stronger); 0 for a move taken from the experience
     section: str  # the section after the move (may equal the current one at the end of the list)
-    tier: int = TIER_COST  # TIER_REPAIR or TIER_COST (priority in the quota)
+    tier: int = TIER_COST  # TIER_FEASIBILITY or TIER_COST (priority in the quota)
     action: str = STEPS  # STEPS, EXPERIENCE_SHARING or PROBE
 
 
 def weaker_steps(r_gov: float) -> int:
-    """Steps toward weaker sections (negative = stronger) for a ratio.
-    0 means no change: such a unit is not a candidate of the directed mutation.
+    """Steps toward weaker sections (negative = stronger) for a ratio; never positive.
+    0 means no step: such a unit is left to experience sharing.
     This method is used for steel sections and concret columns."""
 
-    if r_gov < 0.5:
-        return 1  # cautious: only one step weaker
-    if r_gov <= 1.0:  # 0.5 .. 1.0: no change
+    if r_gov <= 1.0:
         return 0
     if r_gov <= 1.2:
         return -1
@@ -131,9 +126,7 @@ def concrete_beam_steps(ratio: float) -> int:
     on purpose so the steps of the concrete beams can change without touching the
     steel ones."""
 
-    if ratio < 0.5:
-        return 1 # cautious: only one step weaker
-    if ratio <= 1.0: # 0.5 .. 1.0: no change
+    if ratio <= 1.0:
         return 0
     if ratio <= 2.0:
         return -1
@@ -229,14 +222,14 @@ def plan_directed_move(
     """THE rule of the directed mutation, used for both choosing and moving.
 
     Returns the move of a unit, or None when the unit must not be touched:
-    the parent has no ratio for it, the current section is not in the order list of the unit, or (in the band
-    where the step function gives no change) experience sharing has nothing to offer.
+    the parent has no ratio for it, the current section is not in the order list of the unit, or (r_gov <= 1.0)
+    experience sharing has nothing to offer.
     A unit is a candidate of the directed mutation exactly when this returns a move.
 
-    * r_gov outside 0.5 .. 1.0: a move along the order list (`weaker_steps`, or `concrete_beam_steps` when the
-      frame that gives the governing ratio is a concrete beam); tier 1 when it is stronger, else tier 2.
-    * 0.5 <= r_gov < EXPERIENCE_UPPER and the unit takes part in experience sharing: the cheapest section of the
-      experience of the unit, else a probe (one step weaker); tier 2.
+    * r_gov above 1.0: steps stronger along the order list (`weaker_steps`, or `concrete_beam_steps` when the
+      frame that gives the governing ratio is a concrete beam); tier 1.
+    * r_gov <= 1.0 and the unit takes part in experience sharing: the cheapest section of the experience of the
+      unit; else, below EXPERIENCE_UPPER, a probe (one step weaker); tier 2.
     * otherwise None.
 
     `index` is the position of the unit in `units` / `orders[kind]`."""
@@ -255,10 +248,10 @@ def plan_directed_move(
         if section is None:
             return None
 
-        return DirectedMove(ratio, kind, steps, section, TIER_REPAIR if steps < 0 else TIER_COST)
+        return DirectedMove(ratio, kind, steps, section, TIER_FEASIBILITY)
 
-    # Here 0.5 <= r_gov <= 1.0: the step functions give no change.
-    if experience is None or not experience.is_qualified(index) or ratio >= EXPERIENCE_UPPER:
+    # Here r_gov <= 1.0: only experience sharing can move the unit.
+    if experience is None or not experience.is_qualified(index):
         return None
 
     current_cost = experience.unit_cost(unit, fitness.frameCosts)
@@ -267,10 +260,13 @@ def plan_directed_move(
     if shared is not None:
         return DirectedMove(ratio, EXPERIENCE_SHARING, 0, shared, TIER_COST, EXPERIENCE_SHARING)
 
+    if ratio >= EXPERIENCE_UPPER:
+        return None
+
     # Probe: one step weaker in the order of the kind that governs.
     section = step_section(orders[order_list_kind(kind)][index], current, 1)
 
-    if section is None or section == current or experience.probe_failed(index, section):
+    if section is None or section == current or experience.is_blocked(index, section):
         return None
 
     return DirectedMove(ratio, kind, 1, section, TIER_COST, PROBE)
@@ -337,7 +333,7 @@ def mutate_child(
                  (the member that is built from this child gives it to `ExperienceSharing.record`)
 
     Directed mutation: the quota is directedPercent % of ALL units; the units are chosen among the candidates only
-    (see `plan_directed_move`): first the tier 1 candidates (repair), then, with the quota that is left, the tier 2
+    (see `plan_directed_move`): first the tier 1 candidates (feasibility), then, with the quota that is left, the tier 2
     candidates (cost). The log gets one summary line (with the number of candidates), one line for every unit
     chosen for the directed mutation and one line with the units changed by the random mutation.
     """
@@ -360,9 +356,9 @@ def mutate_child(
                 plans[i] = plan
 
     candidates = list(plans)
-    repair = [i for i in candidates if plans[i].tier == TIER_REPAIR]
-    cost = [i for i in candidates if plans[i].tier != TIER_REPAIR]
-    directed = _pick(repair, quota, rng)
+    feasibility = [i for i in candidates if plans[i].tier == TIER_FEASIBILITY]
+    cost = [i for i in candidates if plans[i].tier != TIER_FEASIBILITY]
+    directed = _pick(feasibility, quota, rng)
     directed = directed + _pick(cost, quota - len(directed), rng)
 
     taken = set(directed)
@@ -411,9 +407,9 @@ def mutate_child(
     probes = sum(plans[i].action == PROBE for i in directed)
 
     logger.info(
-        "Step 9.1.5 - Mutation%s: directed quota=%d, candidates=%d (repair=%d, cost=%d), chosen=%d (changed=%d, "
+        "Step 9.1.5 - Mutation%s: directed quota=%d, candidates=%d (feasibility=%d, cost=%d), chosen=%d (changed=%d, "
         "experience sharing=%d, probe=%d), random chosen=%d",
-        tag, quota, len(candidates), len(repair), len(cost), len(directed), moved, shared, probes, len(randomly),
+        tag, quota, len(candidates), len(feasibility), len(cost), len(directed), moved, shared, probes, len(randomly),
     )
 
     for line in directed_lines:
