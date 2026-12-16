@@ -65,16 +65,22 @@ def _keep_max(result: dict[str, float], frame: str, ratio: float) -> None:
 
 MATERIAL_TYPE_STEEL = "steel"
 MATERIAL_TYPE_CONCRETE = "concrete"
+MATERIAL_TYPE_REBAR = "rebar"
+MATERIAL_TYPE_OTHER = "other"  # every other type: weighed, but it has no price
 
+def read_weights_by_material_type(
+    client: SapClient,
+) -> tuple[dict[str, float], dict[str, tuple[str, float]]]:
+    """Weight (kg) of the structure by Material Type, and the unpriced materials.
 
-def read_weights_by_material_type(client: SapClient) -> dict[str, float]:
-    """Weight (kg) of the structure by Material Type: {"steel": .., "concrete": ..}.
+    Returns ({"steel": .., "concrete": .., "rebar": .., "other": ..},
+    {material name: (Material Type, weight)} of the "other" materials).
 
     The `TotalWeight` column of `Material List 1 - By Object Type` is summed per
     `Material`. That column holds the NAME of the material, so its Material Type
     comes from `Material Properties 01 - General` (the same way as step 5). Frames
-    and areas are both counted (the table has no rebar). A material that is
-    neither Steel nor Concrete and has a weight stops the run: it cannot be priced.
+    and areas are both counted. A material that is not Steel, Concrete or Rebar
+    is counted in "other": it is part of the weight but has no price
     (in the present units of the model: kgf-m-C, so kg; see SapClient.open_model)."""
 
     rows = client.read_table(WEIGHT_TABLE)
@@ -86,8 +92,9 @@ def read_weights_by_material_type(client: SapClient) -> dict[str, float]:
         pick_field(r, "Material", MATERIAL_TABLE): pick_field(r, "Type", MATERIAL_TABLE)
         for r in client.read_table(MATERIAL_TABLE)
     }
-    result = {MATERIAL_TYPE_STEEL: 0.0, MATERIAL_TYPE_CONCRETE: 0.0}
-    unsupported: dict[str, str] = {}
+    priced = (MATERIAL_TYPE_STEEL, MATERIAL_TYPE_CONCRETE, MATERIAL_TYPE_REBAR)
+    result = dict.fromkeys((*priced, MATERIAL_TYPE_OTHER), 0.0)
+    others: dict[str, tuple[str, float]] = {}
 
     for row in rows:
         text = pick_field(row, "TotalWeight", WEIGHT_TABLE).replace(",", ".")
@@ -102,28 +109,21 @@ def read_weights_by_material_type(client: SapClient) -> dict[str, float]:
         material = pick_field(row, "Material", WEIGHT_TABLE)
         kind = type_of.get(material, "")
 
-        if kind.lower() in result:
+        if kind.lower() in priced:
             result[kind.lower()] += weight
         elif weight != 0.0:
-            unsupported[material] = kind or "unknown"
+            result[MATERIAL_TYPE_OTHER] += weight
+            previous = others.get(material, (kind, 0.0))[1]
+            others[material] = (kind or "unknown", previous + weight)
 
-    if unsupported:
-        shown = ", ".join(f"'{name}' ({kind})" for name, kind in list(unsupported.items())[:10])
-        more = " ..." if len(unsupported) > 10 else ""
-        raise SapError(
-            "Cost: the model uses material(s) whose Material Type is neither Steel nor "
-            f"Concrete: {shown}{more}. Only steel and concrete can be priced."
-        )
-
-    return result
+    return result, others
 
 
 def read_total_weight(client: SapClient) -> float:
     """Sum of the `TotalWeight` column of `Material List 1 - By Object Type`
     (kg in kgf-m-C). See `read_weights_by_material_type`."""
 
-    return sum(read_weights_by_material_type(client).values())
-
+    return sum(read_weights_by_material_type(client)[0].values())
 
 # ---------------------------------------------------------------------
 # Stress ratios (element constraint)

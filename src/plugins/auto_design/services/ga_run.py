@@ -130,6 +130,7 @@ class GAContext:
     frozenFrames: frozenset[str] = frozenset()  # frames that keep their reference section (step 8.0)
     rebar: RebarModel | None = None  # rebar weight data (step 8.0), None = no concrete section
     experience: ExperienceSharing | None = None  # experience sharing record (step 8.0), None = off
+    warnedMaterials: set[str] = field(default_factory=set)  # materials without a price, already logged in this run
 
 
 def prepare_database_folder(ctx: GAContext) -> None:
@@ -304,6 +305,16 @@ def _apply_constraint_settings(ctx: GAContext) -> None:
         ctx.prices.concrete, ctx.prices.steel, ctx.prices.rebar,
     )
 
+def _warn_other_materials(ctx: GAContext, fitness) -> None:
+    """One warning per run for every material that has no price."""
+
+    for name, (kind, weight) in fitness.otherMaterials.items():
+        if name not in ctx.warnedMaterials:
+            ctx.warnedMaterials.add(name)
+            logger.warning(
+                "Cost: material without a price, its cost is taken as 0: material=%s, type=%s, weight=%.6g",
+                name, kind, weight,
+            )
 
 def _evaluate(ctx: GAContext, path: Path, genes: dict[str, str]):
     """Seismic update of the member (when it is on), then fitness_calculator
@@ -332,6 +343,7 @@ def _evaluate(ctx: GAContext, path: Path, genes: dict[str, str]):
         genes=genes,
         prices=ctx.prices,
     )
+    _warn_other_materials(ctx, fitness)
 
     if ctx.experience is not None:
         # cost of every frame, for experience sharing (the saved model is not affected)

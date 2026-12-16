@@ -31,8 +31,8 @@ prices of step 4.2,
     cost = W_steel * price_steel + W_concrete * price_concrete + W_rebar * price_rebar
 
 W_steel and W_concrete come from the SAP2000 material list (frames and areas,
-by the Material Type of each material), W_rebar from `rebar_weight.py`. The
-weight W stays (it is shown), but the ranking uses the cost.
+by the Material Type of each material), W_rebar from `rebar_weight.py`. A Rebar material
+of the material list is priced as rebar. A material of any other type is part of W but costs 0.
 
 Ranking (`ranking_key`): members with CV <= CV_EPSILON are feasible and come
 first, ordered by cost (cheaper is better); the others come after them, ordered
@@ -63,6 +63,7 @@ from src.plugins.auto_design.services.design_results import (
     read_weights_by_material_type,
     MATERIAL_TYPE_CONCRETE,
     MATERIAL_TYPE_STEEL,
+    MATERIAL_TYPE_REBAR,
 )
 from src.plugins.auto_design.services.rebar_weight import RebarModel, rebar_weights_by_frame
 from src.plugins.auto_design.services.rebar_arrangement import arrangement_ratios_by_frame
@@ -125,7 +126,7 @@ class Fitness:
     arrangementRatios: dict[str, float] = field(default_factory=dict)  # concrete beam -> fcc (rebar_arrangement.py)
     concreteBeams: frozenset[str] = field(default_factory=frozenset)  # frames designed as concrete beams
     frameCosts: dict[str, float] = field(default_factory=dict)  # frame -> cost of the frame (experience_sharing.py; empty when it is off)
-
+    otherMaterials: dict[str, tuple[str, float]] = field(default_factory=dict)  # material without a price -> (type, weight)
 
 
 # ---------------------------------------------------------------------
@@ -219,6 +220,7 @@ def fitness_calculator(
 
     weights_by_type = read_weights_by_material_type(sap)
     sap_weight = sum(weights_by_type.values())
+
     steel_weight = weights_by_type.get(MATERIAL_TYPE_STEEL, 0.0)
     concrete_weight = weights_by_type.get(MATERIAL_TYPE_CONCRETE, 0.0)
 
@@ -255,10 +257,12 @@ def fitness_calculator(
     weight = sap_weight + rebar_weight
 
     prices = prices or CostPrices()
+    # a Rebar material of the SAP2000 list (not the calculated frame rebar) has the rebar price;
+    # "other" materials cost 0
     cost = (
         steel_weight * prices.steel
         + concrete_weight * prices.concrete
-        + rebar_weight * prices.rebar
+        + (rebar_weight + weights_by_type.get(MATERIAL_TYPE_REBAR, 0.0)) * prices.rebar
     )
 
     stress_ratios, concrete_frames = read_design_ratios(sap)
@@ -308,6 +312,7 @@ def fitness_calculator(
         cost=cost,
         arrangementRatios=dict(arrangement_ratios),
         concreteBeams=concrete_beams,
+        otherMaterials=other_materials,
     )
 
     sap.save_model_as(sap_path)  # keep the analysis and design results in the file
