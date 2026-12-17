@@ -77,7 +77,8 @@ def _number(text: str) -> float | None:
 
 def read_section_dimensions(client: SapClient) -> Dims:
     """Section name -> (t3, t2) from `Frame Section Properties 01 - General`.
-    A section with a missing or non-positive t2 or t3 is left out."""
+    A section with a missing or non-positive t2 or t3 is left out, except a
+    circle or pipe, whose width is its diameter t3."""
 
     result: Dims = {}
 
@@ -85,6 +86,10 @@ def read_section_dimensions(client: SapClient) -> Dims:
         name = pick_field(row, "SectionName", SECTION_TABLE)
         t3 = _number(pick_field(row, "t3", SECTION_TABLE))
         t2 = _number(pick_field(row, "t2", SECTION_TABLE))
+        shape = next((str(v) for k, v in row.items() if k.lower() == "shape"), "").lower()
+
+        if (t2 is None or t2 <= 0.0) and ("circle" in shape or "pipe" in shape):
+            t2 = t3
 
         if t3 is not None and t2 is not None and t3 > 0.0 and t2 > 0.0:
             result[name] = (t3, t2)

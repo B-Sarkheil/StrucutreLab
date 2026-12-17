@@ -88,6 +88,7 @@ from src.plugins.auto_design.services.column_width_rule import (
     read_section_dimensions, repair_columns,
 )
 from src.plugins.auto_design.services.rebar_weight import RebarModel, frame_lengths, read_rebar_model
+from src.plugins.auto_design.services.data_check import check_section_data
 
 
 logger = logging.getLogger(__name__)
@@ -673,7 +674,19 @@ def _prepare_dna(ctx: GAContext) -> int:
             f"Frozen sections: {len(ctx.frozenFrames)} of {len(ctx.frameSections)} "
             "frames keep their reference section"
         )
-    rebar_areas = _read_column_rebar(ctx)  # stops the run for a column section set to Design
+    ctx.monitor.status("Step 8.0: checking the data of every section")
+    check_section_data(  # stops the run with all problems listed together
+        ctx.sap,
+        ctx.frameSections,
+        ctx.units,
+        ctx.unitChoices,
+        ctx.frameRoles,
+        {s.name: s.materialType for s in ctx.sections},
+        directed=ctx.params.directedMutationPercent > 0,
+        deflection=ctx.deflection is not None,
+        columnRule=ctx.columnRule is not None,
+    )
+    rebar_areas = _read_column_rebar(ctx)
     
     ctx.rebar = _prepare_rebar_weight(ctx)
 
@@ -796,6 +809,21 @@ def step8_initial_population(ctx: GAContext) -> None:
     _report_generation(ctx, 1)
 
 
+def _check_resumed_sections(ctx: GAContext, model: str, genes: dict[str, str]) -> None:
+    """A resumed model may hold a concrete section that step 8.0 did not read
+    (not allowed any more): its rebar weight would silently be 0, so stop."""
+
+    concrete = {s.name for s in ctx.sections if s.materialType.lower() == "concrete"}
+    known = set() if ctx.rebar is None else set(ctx.rebar.columns) | set(ctx.rebar.beams)
+    missing = sorted((set(genes.values()) & concrete) - known)
+
+    if missing:
+        raise ValueError(
+            f"Model '{model}' uses concrete section(s) that are neither in the reference model "
+            f"nor in the allowed sections: {', '.join(missing)}. Allow them on the sections page."
+        )
+
+
 def step8_resume_population(ctx: GAContext) -> None:
     """Step 8 of a resume: the random initial population is NOT built. The
     models of the first generation folder (one sub folder per model, natural
@@ -854,6 +882,7 @@ def step8_resume_population(ctx: GAContext) -> None:
             )
 
         genes = {frame: found[frame] for frame in ctx.frameSections}  # reference frame order
+        _check_resumed_sections(ctx, source_name, genes)
         if any(genes[f] != ctx.frameSections[f] for f in ctx.frozenFrames):
             frozen_differs.append(name)
 
