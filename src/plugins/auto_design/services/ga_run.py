@@ -88,7 +88,7 @@ from src.plugins.auto_design.services.column_width_rule import (
     read_section_dimensions, repair_columns,
 )
 from src.plugins.auto_design.services.rebar_weight import RebarModel, frame_lengths, read_rebar_model
-from src.plugins.auto_design.services.data_check import check_section_data
+from src.plugins.auto_design.services.section_data_check import check_section_data
 
 
 logger = logging.getLogger(__name__)
