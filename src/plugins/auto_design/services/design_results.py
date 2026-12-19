@@ -5,6 +5,8 @@ concrete design have run:
 
 * the weight of the structure: database table `Material List 1 - By Object
   Type`, column `TotalWeight`, summed (there is no API call for it),
+* the column / beam capacity ratio and the joint shear ratio of the concrete columns, from the
+  database table "Concrete Design 3 - Joint Summary Data - <code>" (see `read_column_beam_ratios`),
 * the governing stress ratio of every frame, from the design API with the
   group "ALL" (so the name of the design code never matters):
     - steel frames:     SapClient.steel_summary  (Ratio),
@@ -24,6 +26,7 @@ user selected in the reference model.
 from __future__ import annotations
 
 import logging
+import math
 
 from dataclasses import dataclass
 from src.core.sap_client import SapClient, SapError
@@ -47,7 +50,7 @@ ALL_GROUP = "ALL"  # the group every SAP2000 model has
 # r_gov is formed, so usually "one steps" will occure.
 ERROR_RATIO = 1.5
 
-_NO_MESSAGE = {"", "no message", "none", "n/a", "-"}
+_NO_MESSAGE = {"", "no message", "no messages", "none", "n/a", "-"}
 
 
 def _has_message(text: object) -> bool:
@@ -194,6 +197,118 @@ def read_concrete_beam_ratios(client: SapClient) -> dict[str, float]:
     )
 
     return result
+
+# ---------------------------------------------------------------------
+# Column / beam capacity ratio and joint shear ratio (concrete columns)
+# ---------------------------------------------------------------------
+
+# The joint design table of a concrete code ("Concrete Design 3 - Joint Summary Data - ACI 318-19"
+# for ACI 318-19). The code name at the end changes with the design code of the model, so the table
+# is found by the words below, never by its full name.
+JOINT_TABLE_WORDS = ("concrete design", "joint summary data")
+
+# SAP2000 reports the column / beam capacity ratio as SUM(Mc) / SUM(Mb): the column is accepted when it
+# is at least this value (6/5, strong column - weak beam). It is turned into a demand / capacity ratio
+# (1.0 = the limit) by dividing this value by the reported ratio.
+COLUMN_BEAM_REQUIRED = 6.0 / 5.0
+
+_JOINT_WARNED: set[str] = set()
+
+
+def _number(text: object) -> float | None:
+    try:
+        value = float(str(text).replace(",", "."))
+    except ValueError:
+        return None
+
+    return value if math.isfinite(value) else None
+
+
+def _find_joint_table(client: SapClient) -> str | None:
+    """Key of the concrete joint design summary table of the model, None when there is none."""
+
+    keys = [k for k in client.table_keys() if all(w in k.lower() for w in JOINT_TABLE_WORDS)]
+
+    return sorted(keys)[0] if keys else None
+
+
+def read_column_beam_ratios(
+    client: SapClient, columns: frozenset[str] | set[str] | None = None
+) -> tuple[dict[str, float], dict[str, float]]:
+    """(frame -> column / beam r, frame -> joint shear r) of the concrete columns, both as
+    demand / capacity ratios (1.0 = the limit, above 1.0 = the check fails).
+
+    Source: the concrete joint design summary table (one row per column frame):
+
+    * `CBMajRatio`, `CBMinRatio` = column / beam capacity ratio of the two directions. It is a CAPACITY ratio
+      (bigger is better, required: at least `COLUMN_BEAM_REQUIRED` = 1.2), so r = 1.2 / smaller of the two.
+      A value that is not a positive number (no beam at the joint, empty) counts as not available.
+    * `JSMajRatio`, `JSMinRatio` = joint shear ratio (a normal demand / capacity ratio): r = larger of the two.
+
+    A row with an error message and no usable ratio of a kind gets `ERROR_RATIO` for that kind; a frame with
+    nothing available is left out. `columns` limits the result to these frames (the concrete frames).
+
+    A model without this table (another design code, or no joint design results), or a table without
+    these fields, gives two empty dicts and one warning in the log: the two checks are then not part of
+    the governing ratio."""
+
+    try:
+        table = _find_joint_table(client)
+
+        if table is None:
+            raise SapError("no concrete joint design summary table in the model")
+
+        rows = client.read_table(table)
+        parsed = []
+
+        for row in rows:
+            frame = pick_field(row, "Frame", table)
+
+            if columns is not None and frame not in columns:
+                continue
+
+            parsed.append((
+                frame,
+                [_number(pick_field(row, f, table)) for f in ("CBMajRatio", "CBMinRatio")],
+                [_number(pick_field(row, f, table)) for f in ("JSMajRatio", "JSMinRatio")],
+                _has_message(pick_field(row, "ErrMsg", table)),
+            ))
+    except SapError as exc:
+        if str(exc) not in _JOINT_WARNED:
+            _JOINT_WARNED.add(str(exc))
+            logger.warning("Column / beam and joint shear ratios: not available (%s)", exc)
+
+        return {}, {}
+
+    column_beam: dict[str, float] = {}
+    joint_shear: dict[str, float] = {}
+
+    for frame, cb_values, js_values, has_error in parsed:
+        capacities = [v for v in cb_values if v is not None and v > 0.0]
+        shears = [v for v in js_values if v is not None and v >= 0.0]
+
+        if capacities:
+            _keep_max(column_beam, frame, COLUMN_BEAM_REQUIRED / min(capacities))
+        elif has_error:
+            _keep_max(column_beam, frame, ERROR_RATIO)
+
+        if shears:
+            _keep_max(joint_shear, frame, max(shears))
+        elif has_error:
+            _keep_max(joint_shear, frame, ERROR_RATIO)
+
+    worst_cb = max(column_beam.items(), key=lambda item: item[1], default=("", 0.0))
+    worst_js = max(joint_shear.items(), key=lambda item: item[1], default=("", 0.0))
+
+    logger.info(
+        "Design: column / beam and joint shear, columns=%d, worst column / beam r=%.3f (frame=%s), "
+        "worst joint shear r=%.3f (frame=%s), above 1=%d",
+        len(parsed), worst_cb[1], worst_cb[0], worst_js[1], worst_js[0],
+        sum(r > 1.0 for r in column_beam.values()) + sum(r > 1.0 for r in joint_shear.values()),
+    )
+
+    return column_beam, joint_shear
+
 
 @dataclass(frozen=True)
 class BeamRebarRow:

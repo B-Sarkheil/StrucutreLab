@@ -5,7 +5,7 @@ model and returns a `Fitness`: the weight W and the constraint violation CV.
 
 CV:
 
-    r_i_gov = max(r_i_stress / DCR_goal, r_i_deflection)   governing ratio of element i
+    r_i_gov = max(r_i_stress / DCR_goal, r_i_deflection, fcc_i, r_i_column_beam, r_i_joint_shear)   governing ratio of element i
 
     v_e = mean_i  max(0, r_i_gov - 1)          element constraints
     v_d = mean_j  max(0, r_j_drift - 1)        global constraints (later drift)
@@ -57,6 +57,7 @@ from src.plugins.auto_design.services.deflection import (
     read_deflection_ratios,
 )
 from src.plugins.auto_design.services.design_results import (
+    read_column_beam_ratios,
     read_concrete_beam_rebar,
     read_design_ratios,
     read_steel_flexure_ratios,
@@ -127,6 +128,8 @@ class Fitness:
     concreteBeams: frozenset[str] = field(default_factory=frozenset)  # frames designed as concrete beams
     frameCosts: dict[str, float] = field(default_factory=dict)  # frame -> cost of the frame (experience_sharing.py; empty when it is off)
     otherMaterials: dict[str, tuple[str, float]] = field(default_factory=dict)  # material without a price -> (type, weight)
+    columnBeamRatios: dict[str, float] = field(default_factory=dict)  # concrete column -> column / beam r (1.2 / capacity ratio)
+    jointShearRatios: dict[str, float] = field(default_factory=dict)  # concrete column -> joint shear ratio
 
 
 # ---------------------------------------------------------------------
@@ -218,7 +221,7 @@ def fitness_calculator(
     steel_design_ok = sap.run_steel_design()
     concrete_design_ok = sap.run_concrete_design()
 
-    weights_by_type = read_weights_by_material_type(sap)
+    weights_by_type, other_materials = read_weights_by_material_type(sap)
     sap_weight = sum(weights_by_type.values())
 
     steel_weight = weights_by_type.get(MATERIAL_TYPE_STEEL, 0.0)
@@ -266,6 +269,9 @@ def fitness_calculator(
     )
 
     stress_ratios, concrete_frames = read_design_ratios(sap)
+    # Concrete columns only: column / beam capacity (strong column - weak beam) and joint shear.
+    # Both are code checks with their limit at 1.0, so they are NOT divided by the DCR goal.
+    column_beam_ratios, joint_shear_ratios = read_column_beam_ratios(sap, concrete_frames)
     deflection_ratios = read_deflection_ratios(sap, deflection) if use_deflection else {}
     major_ratios, minor_ratios, axial_ratios = (
         read_steel_flexure_ratios(sap) if flexure_ratios else ({}, {}, {})
@@ -275,7 +281,9 @@ def fitness_calculator(
     # The stress ratio is divided by the DCR goal BEFORE it is compared with the
     # deflection ratio (whose goal is already L / n, so its limit is 1.0).
     scaled_stress = {frame: ratio / dcr_goal for frame, ratio in stress_ratios.items()}
-    element_ratios = governing_ratios([scaled_stress, deflection_ratios, arrangement_ratios])
+    element_ratios = governing_ratios(
+        [scaled_stress, deflection_ratios, arrangement_ratios, column_beam_ratios, joint_shear_ratios]
+    )
     
     global_ratios = {name: reader(sap) for name, reader in GLOBAL_CONSTRAINTS.items()}
 
@@ -313,15 +321,19 @@ def fitness_calculator(
         arrangementRatios=dict(arrangement_ratios),
         concreteBeams=concrete_beams,
         otherMaterials=other_materials,
+        columnBeamRatios=dict(column_beam_ratios),
+        jointShearRatios=dict(joint_shear_ratios),
     )
 
     sap.save_model_as(sap_path)  # keep the analysis and design results in the file
 
     logger.info(
-            "Fitness: file=%s, cost=%.6g, W=%.6g (SAP=%.6g, rebar=%.6g), CV=%.6g, max stress=%.3f, max deflection=%.3f, max arrangement=%.3f",
+            "Fitness: file=%s, cost=%.6g, W=%.6g (SAP=%.6g, rebar=%.6g), CV=%.6g, max stress=%.3f, max deflection=%.3f, max arrangement=%.3f, max column/beam=%.3f, max joint shear=%.3f",
             Path(sap_path).name, fitness.cost, fitness.weight, sap_weight, rebar_weight,
             fitness.cv, fitness.maxRatio, fitness.maxDeflection,
             max(arrangement_ratios.values(), default=0.0),
+            max(column_beam_ratios.values(), default=0.0),
+            max(joint_shear_ratios.values(), default=0.0),
         )
 
     return fitness

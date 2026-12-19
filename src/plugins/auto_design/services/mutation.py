@@ -36,6 +36,9 @@ is one frame or a group of linked frames, see `gene_groups.py`):
        concrete beam   fcc (rebar arrangement, rebar_arrangement.py; NOT divided by the
                        DCR goal, it only measures constructibility)
                                            "rebar arrangement", Area
+       concrete column column / beam r = 1.2 / (column / beam capacity ratio of SAP2000) and
+                       joint shear r (both NOT divided by the DCR goal; 1.0 = the limit)
+                                           "column/beam capacity" / "joint shear", Area
 
    The three steel stress components are compared at the governing load combination
    of the frame (one row of the steel design table, see
@@ -79,8 +82,10 @@ from src.plugins.auto_design.services.fitness import Fitness
 from src.plugins.auto_design.services.section_ordering import (
     ARRANGEMENT,
     AXIAL,
+    COLUMN_BEAM,
     CONCRETE_COLUMN,
     DEFLECTION,
+    JOINT_SHEAR,
     MAJOR,
     MINOR,
     NOT_FOUND,
@@ -171,8 +176,9 @@ def _governing_with_frame(
 ) -> tuple[float, str, str] | None:
     """(largest r_gov of the frames of the unit, order kind of that ratio, the frame
     that gave it), or None when the parent has no ratio for these frames. On a tie
-    stress wins over deflection and deflection over the rebar arrangement (fcc).
-    fcc is NOT divided by the DCR goal: it only measures constructibility."""
+    stress wins over deflection, deflection over the rebar arrangement (fcc), fcc over the
+    column / beam ratio and that over the joint shear ratio. fcc, the column / beam ratio
+    and the joint shear ratio are NOT divided by the DCR goal."""
 
     if not isinstance(fitness, Fitness):
         return None
@@ -193,6 +199,15 @@ def _governing_with_frame(
 
         if arrangement is not None:
             candidates.append((arrangement, ARRANGEMENT))
+
+        column_beam = fitness.columnBeamRatios.get(frame)
+        joint_shear = fitness.jointShearRatios.get(frame)
+
+        if column_beam is not None:
+            candidates.append((column_beam, COLUMN_BEAM))
+
+        if joint_shear is not None:
+            candidates.append((joint_shear, JOINT_SHEAR))
 
         for ratio, kind in candidates:
             if best is None or ratio > best[0]:

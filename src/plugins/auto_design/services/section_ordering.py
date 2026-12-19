@@ -10,7 +10,8 @@ The order depends on the kind of the governing ratio of a unit:
 MAJOR is also the kind of a concrete beam with a design error and the fallback
 of a steel frame without detail results. A concrete column (CONCRETE_COLUMN) and a
 concrete beam with a rebar arrangement problem (ARRANGEMENT) are moved along the
-AXIAL (Area) list, see `order_list_kind`.
+AXIAL (Area) list, see `order_list_kind`. So are the two column checks of a concrete column,
+COLUMN_BEAM (column / beam capacity) and JOINT_SHEAR (joint shear).
 
 A bigger value is a stronger section. All values are read from the SAP2000
 table `Frame Section Properties 01 - General` (model open, kgf-m-C units).
@@ -52,10 +53,15 @@ NOT_FOUND = "not found"
 #                   rebar_arrangement.py). Moved along the Area order (B and H count equally).
 # CONCRETE_COLUMN : a concrete column (one PMM ratio, no detail results). Moved along the Area
 #                   order; sections with the same Area are ordered by the rebar area As.
+# COLUMN_BEAM     : the column / beam capacity ratio of a concrete column (strong column - weak beam) governs.
+# JOINT_SHEAR     : the joint shear ratio of a concrete column governs. Both move along the Area order,
+#                   like CONCRETE_COLUMN (a bigger column is the way to pass both checks).
 ARRANGEMENT = "rebar arrangement"
 CONCRETE_COLUMN = "concrete column"
+COLUMN_BEAM = "column/beam capacity"
+JOINT_SHEAR = "joint shear"
 
-_ORDER_LIST_OF = {ARRANGEMENT: AXIAL, CONCRETE_COLUMN: AXIAL}
+_ORDER_LIST_OF = {ARRANGEMENT: AXIAL, CONCRETE_COLUMN: AXIAL, COLUMN_BEAM: AXIAL, JOINT_SHEAR: AXIAL}
 
 
 def order_list_kind(kind: str) -> str:

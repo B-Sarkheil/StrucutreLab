@@ -192,7 +192,7 @@ def read_cost_model(
 def unit_status(unit: Sequence[str], fitness: Fitness, dcrGoal: float) -> tuple[bool, float] | None:
     """(passes, r_gov) of a unit in an analyzed member, or None when it cannot be told.
 
-    r_gov = max over the frames of max(stress / DCR goal, deflection, fcc): the same formula as
+    r_gov = max over the frames of max(stress / DCR goal, deflection, fcc, column / beam, joint shear): the same formula as
     `mutation.unit_governing`. A unit passes when r_gov <= 1 and no frame is a concrete beam without fcc (a concrete
     beam with a design error, or without section data, has no fcc; its stress ratio alone could hide the error
     when the DCR goal is large). A frame with no ratio at all makes the answer unknown, unless another frame
@@ -210,6 +210,10 @@ def unit_status(unit: Sequence[str], fitness: Fitness, dcrGoal: float) -> tuple[
 
         if stress is not None:
             values.append(stress / dcrGoal)
+
+        for extra in (fitness.columnBeamRatios.get(frame), fitness.jointShearRatios.get(frame)):
+            if extra is not None:
+                values.append(extra)
 
         if deflection is not None:
             values.append(deflection)
